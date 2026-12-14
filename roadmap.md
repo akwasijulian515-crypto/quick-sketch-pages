@@ -1,5 +1,7 @@
 # Roadmap
 
+- [ ] Reorganise Payments into Record, Validation, Receipts, and Fee Rules; verify mobile and desktop flows without changing payment behaviour.
+
 - [ ] Build three tenant-branded terminal-report layouts, admin design picker, live report previews, and matching PDFs (frontend only).
 - [ ] Verify all layouts on phone, tablet, desktop, and dark mode; provide Codex persistence handover.
 
