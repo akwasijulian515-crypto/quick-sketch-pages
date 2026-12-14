@@ -445,7 +445,7 @@ function TerminalReportsPage() {
       baseBillAmount: Number(report.bill_slip.base_bill_amount),
       arrearsAmount: Number(report.bill_slip.arrears_amount),
       dailyArrearsAmount: Number(report.bill_slip.daily_arrears_amount),
-      priorArrearsAmount: Number((report.bill_slip.line_items?.prior_arrears ?? 0)),
+      priorArrearsAmount: Number((report.bill_slip.line_items?.["prior_arrears"] ?? 0)),
       adjustmentAmount: Number(report.bill_slip.adjustment_amount),
       totalAmountDue: Number(report.bill_slip.total_amount_due),
     } : null,

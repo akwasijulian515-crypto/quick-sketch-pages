@@ -84,6 +84,7 @@ export function TermBillingWorkspace() {
   const [termId, setTermId] = useState("");
   const [billType, setBillType] = useState<"standard" | "admission">("standard");
   const [bills, setBills] = useState<BillPreview[]>([]);
+  const [configuredFeeCount, setConfiguredFeeCount] = useState(0);
   const [adjustments, setAdjustments] = useState<Record<string, string>>({});
   const [loadingOptions, setLoadingOptions] = useState(true);
   const [previewing, setPreviewing] = useState(false);
@@ -147,6 +148,7 @@ export function TermBillingWorkspace() {
       const result = await schoolApi<{
         bills: BillPreview[];
         blocked_by_pending_payments: boolean;
+        configured_fee_count?: number;
         locked?: boolean;
       }>(`${endpointRoot}/preview`, {
         method: "POST",
@@ -159,6 +161,7 @@ export function TermBillingWorkspace() {
         }),
       });
       setBills(result.bills);
+      setConfiguredFeeCount(result.configured_fee_count ?? 0);
       setBlockedByPending(result.blocked_by_pending_payments);
       setGenerated(result.locked === true);
       if (result.locked) setNotice("These bills are already generated and locked. Printing is still available.");
@@ -306,6 +309,11 @@ export function TermBillingWorkspace() {
 
         {bills.length > 0 && (
           <>
+            {billType === "standard" && configuredFeeCount === 0 && (
+              <p role="status" className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-sm text-amber-800">
+                No active tuition, PTA, exam, or other fee rules are included for this target term and class.
+              </p>
+            )}
             <div className="flex flex-col gap-3 rounded-md border border-primary/20 bg-primary/5 p-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-start gap-2 text-sm">
                 {blockedByPending ? <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber-700" /> : <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />}

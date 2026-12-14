@@ -2074,9 +2074,16 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
           total_amount_due: Number(row["total_amount_due"] ?? 0),
           line_items: row["line_items"],
         }));
+        const configuredFeeCount = savedBills.reduce((count, bill) => {
+          const feeItems = bill.line_items && typeof bill.line_items === "object"
+            ? (bill.line_items as { fees?: unknown[] }).fees
+            : undefined;
+          return count + (Array.isArray(feeItems) ? feeItems.length : 0);
+        }, 0);
         return json({
           bills: savedBills,
           blocked_by_pending_payments: false,
+          configured_fee_count: configuredFeeCount,
           locked: true,
         });
       }
@@ -2382,6 +2389,11 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
         return json({
           bills: records,
           blocked_by_pending_payments: records.some((record) => record.pending_payment_count > 0),
+          configured_fee_count: records.length
+            ? new Set(records.flatMap((record) =>
+                (record.line_items.fees as Array<{ fee_id?: string }>).map((fee) => fee.fee_id ?? JSON.stringify(fee))
+              )).size
+            : 0,
         });
       if (records.some((record) => record.pending_payment_count > 0))
         return json(
