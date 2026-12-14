@@ -2231,9 +2231,40 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
                 and payment.status in ('verified', 'pending')
             ) paid on true
           ),
+          source_term_fee_arrears as materialized (
+            select roster.student_id,
+                   sum(f.amount) as amount,
+                   jsonb_agg(jsonb_build_object(
+                     'fee_id', f.id,
+                     'description', f.description,
+                     'amount', f.amount,
+                     'currency', f.currency
+                   )) as items
+            from roster
+            join class_fees f on f.school_id = ${school.schoolId}::uuid
+              and f.class_id = roster.class_id
+              and f.academic_year_id = roster.source_academic_year_id
+              and (f.term_id is null or f.term_id = roster.source_term_id)
+              and f.is_active and f.include_in_bill
+              and f.fee_type not in ('daily', 'daily_feeding')
+              and (
+                f.billing_target = 'all'
+                or (f.billing_target = 'returning_only' and not roster.is_new_admission)
+                or (f.billing_target = 'new_admissions_only' and roster.is_new_admission)
+              )
+            where not exists (
+              select 1 from invoices invoice
+              where invoice.school_id = f.school_id
+                and invoice.student_id = roster.student_id
+                and invoice.class_fee_id = f.id
+                and invoice.status <> 'void'
+            )
+            group by roster.student_id
+          ),
           prior_totals as (
             select roster.student_id,
-                   coalesce(sum(prior_invoices.balance), 0) as amount,
+                   coalesce(sum(prior_invoices.balance), 0)
+                     + coalesce(source_term_fee_arrears.amount, 0) as amount,
                    coalesce(sum(prior_invoices.pending_count), 0)::int as pending_count,
                    coalesce(jsonb_agg(to_jsonb(prior_invoices.invoice_id))
                      filter (where prior_invoices.balance > 0), '[]'::jsonb) as source_invoice_ids,
@@ -2244,7 +2275,8 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
                    )) filter (where prior_invoices.balance > 0), '[]'::jsonb) as source_invoice_items
             from roster
             left join prior_invoices on prior_invoices.student_id = roster.student_id
-            group by roster.student_id
+            left join source_term_fee_arrears on source_term_fee_arrears.student_id = roster.student_id
+            group by roster.student_id, source_term_fee_arrears.amount
           ),
           daily_totals as (
             select roster.student_id,
@@ -2337,6 +2369,8 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
                  coalesce(fee_totals.existing_invoice_ids, '[]'::jsonb) as existing_invoice_ids,
                  coalesce(prior_totals.source_invoice_ids, '[]'::jsonb) as source_invoice_ids,
                  coalesce(prior_totals.source_invoice_items, '[]'::jsonb) as source_invoice_items,
+                 coalesce((select source_fee_items.items from source_term_fee_arrears source_fee_items
+                   where source_fee_items.student_id = roster.student_id), '[]'::jsonb) as source_term_fee_items,
                  coalesce(currency_totals.currency_count, 0) as currency_count,
                  currency_totals.currency,
                  roster.source_starts_on, roster.source_ends_on
@@ -2387,6 +2421,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
           new_base: newBase,
           existing_arrears: existingArrears,
           prior_arrears: priorArrears,
+          source_term_fee_items: row["source_term_fee_items"] ?? [],
           daily_arrears: dailyArrears,
           fee_rule_outstanding: existingBase + newBase,
           pending_payment_count: pendingPaymentCount,
@@ -2399,6 +2434,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
             existing_invoice_ids: row["existing_invoice_ids"] ?? [],
             source_invoice_ids: row["source_invoice_ids"] ?? [],
             source_invoice_items: row["source_invoice_items"] ?? [],
+            source_term_fee_items: row["source_term_fee_items"] ?? [],
             existing_base: existingBase,
             new_base: newBase,
             existing_arrears: existingArrears,

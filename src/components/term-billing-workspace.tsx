@@ -41,7 +41,11 @@ type BillPreview = {
   pending_payment_count: number;
   adjustment: number | string;
   total_amount_due: number | string;
-  line_items: { fees: BillFeeLine[]; daily: DailyLine[] };
+  line_items: {
+    fees: BillFeeLine[];
+    daily: DailyLine[];
+    source_term_fee_items?: Array<{ description: string; amount: number | string; currency: string }>;
+  };
 };
 
 async function schoolApi<T>(path: string, init?: RequestInit): Promise<T> {
@@ -351,7 +355,15 @@ export function TermBillingWorkspace() {
                             {money(bill.existing_base)} from recorded/part-paid fees · {money(bill.new_base)} with no payment record
                           </p>
                         </td>
-                        <td className="px-3 py-3">{bill.currency} {money(Number(bill.existing_arrears) + Number(bill.prior_arrears))}</td>
+                        <td className="px-3 py-3">{bill.currency} {money(Number(bill.existing_arrears) + Number(bill.prior_arrears))}
+                          {(bill.line_items.source_term_fee_items ?? []).length > 0 && (
+                            <div className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+                              {(bill.line_items.source_term_fee_items ?? []).map((item) => (
+                                <p key={item.description}>{item.description}: {item.currency} {money(item.amount)}</p>
+                              ))}
+                            </div>
+                          )}
+                        </td>
                         <td className="px-3 py-3">{bill.currency} {money(bill.daily_arrears)}</td>
                         <td className="px-3 py-3">
                           <input
@@ -390,6 +402,7 @@ export function TermBillingWorkspace() {
                     <table className="mt-3 w-full text-sm">
                       <tbody>
                         {bill.line_items.fees.map((item) => <tr key={`${bill.student_id}-${item.description}`}><td className="py-1">{item.description}{item.invoice_id ? " (remaining after verified payment)" : " (no payment recorded)"}</td><td className="py-1 text-right">{bill.currency} {money(item.billable_amount ?? item.amount)}</td></tr>)}
+                        {(bill.line_items.source_term_fee_items ?? []).map((item) => <tr key={`prior-${bill.student_id}-${item.description}`}><td className="py-1">{item.description} · prior-term fee, no payment/invoice recorded</td><td className="py-1 text-right">{item.currency} {money(item.amount)}</td></tr>)}
                         {Number(bill.prior_arrears) > 0 && <tr><td className="py-1">Prior-term unpaid balances</td><td className="py-1 text-right">{bill.currency} {money(bill.prior_arrears)}</td></tr>}
                         {Number(bill.daily_arrears) > 0 && <tr><td className="py-1">Unpaid daily attendance fees</td><td className="py-1 text-right">{bill.currency} {money(bill.daily_arrears)}</td></tr>}
                         {shownAdjustment !== 0 && <tr><td className="py-1">Adjustment</td><td className="py-1 text-right">{bill.currency} {money(shownAdjustment)}</td></tr>}
