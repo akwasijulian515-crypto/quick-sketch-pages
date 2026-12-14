@@ -78,7 +78,11 @@ async function schoolApi<T>(path: string, init?: RequestInit): Promise<T> {
 const money = (value: number | string) => Number(value || 0).toFixed(2);
 
 function resolveNextTerm(terms: Term[]): Term | undefined {
-  const ordered = [...terms].sort((left, right) => left.starts_on.localeCompare(right.starts_on));
+  const ordered = [...terms].sort((left, right) => {
+    const leftTime = Date.parse(left.starts_on);
+    const rightTime = Date.parse(right.starts_on);
+    return (Number.isFinite(leftTime) ? leftTime : 0) - (Number.isFinite(rightTime) ? rightTime : 0);
+  });
   const currentIndex = ordered.findIndex((term) => term.is_current);
   if (currentIndex >= 0) {
     return ordered.slice(currentIndex + 1).find((term) => !term.is_closed) ??
