@@ -363,7 +363,7 @@ export function SchoolFeeRules() {
             </p>
           ) : (
             <div className="mt-5 overflow-x-auto">
-              <table className="w-full min-w-[780px] text-left text-sm">
+              <table className="staff-mobile-list w-full min-w-[780px] text-left text-sm">
                 <thead className="border-b text-xs text-muted-foreground">
                   <tr>
                     {["Class", "Fee", "Billing target", "Period", "Amount", "Actions"].map((label) => (
