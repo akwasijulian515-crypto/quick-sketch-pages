@@ -2142,11 +2142,37 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
               and invoice.student_id = roster.student_id and invoice.status <> 'void'
               and ${billType} = 'standard'
               and invoice.rolled_forward_at is null
-            join class_fees source_fee on source_fee.id = invoice.class_fee_id
+            left join class_fees source_fee on source_fee.id = invoice.class_fee_id
               and source_fee.school_id = invoice.school_id
-            join terms source_term on source_term.id = source_fee.term_id
-              and source_term.school_id = source_fee.school_id
-              and source_term.ends_on < roster.starts_on
+            left join term_bill_snapshots source_snapshot
+              on source_snapshot.id = invoice.term_bill_snapshot_id
+              and source_snapshot.school_id = invoice.school_id
+            join lateral (
+              select resolved.id
+              from terms resolved
+              where resolved.school_id = invoice.school_id
+                and resolved.id = coalesce(
+                  source_fee.term_id,
+                  source_snapshot.source_term_id,
+                  source_snapshot.target_term_id
+                )
+                and resolved.ends_on < roster.starts_on
+              union all
+              select fallback.id
+              from terms fallback
+              join academic_years fallback_year
+                on fallback_year.id = fallback.academic_year_id
+                and fallback_year.school_id = fallback.school_id
+              where source_fee.term_id is null
+                and source_snapshot.id is null
+                and fallback.school_id = invoice.school_id
+                and fallback.ends_on < roster.starts_on
+                and fallback.academic_year_id = coalesce(source_fee.academic_year_id, (
+                  select target.academic_year_id from terms target where target.id = roster.term_id
+                ))
+              order by id desc
+              limit 1
+            ) source_term on true
             left join lateral (
               select sum(payment.amount) filter (where payment.status = 'verified') as amount,
                      count(*) filter (

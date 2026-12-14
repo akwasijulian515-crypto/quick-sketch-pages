@@ -235,7 +235,7 @@ function drawBillSlipPage(doc: jsPDF, report: TerminalReportPdfData, a5 = false)
   doc.setFont("helvetica", "normal");
   doc.setFontSize(8);
   doc.setTextColor(95, 108, 102);
-  doc.text("This bill summary is based on the school’s generated and locked term bill.", 105, 265, { align: "center" });
+  doc.text("This bill summary reflects the current generated term bill and outstanding balances.", 105, 265, { align: "center" });
   doc.text("Please settle outstanding fees through the approved school payment channels.", 105, 271, { align: "center" });
 }
 
