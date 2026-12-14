@@ -488,7 +488,7 @@
   .attendance-print-page:nth-child(n + 2) th,
   .attendance-print-page:nth-child(n + 2) td { padding: 3px 4px; font-size: 8pt; }
 
-  @page term-bill-page { size: A4 portrait; margin: 14mm; }
+  @page term-bill-page { size: A5 portrait; margin: 10mm; }
   body:has(.term-billing-print-area) * { visibility: hidden !important; }
   body:has(.term-billing-print-area) .attendance-print-root,
   body:has(.term-billing-print-area) .attendance-print-root * { visibility: hidden !important; }
@@ -502,13 +502,17 @@
     width: 100%;
     color: #111;
     background: #fff;
-    font: 10pt Arial, sans-serif;
+    font: 9pt Arial, sans-serif;
     page: term-bill-page;
   }
   .term-billing-sheet {
     page: term-bill-page;
     break-after: page;
     page-break-after: always;
+  }
+  .term-billing-sheet {
+    width: 128mm;
+    min-height: 188mm;
   }
   .term-billing-sheet:last-child {
     break-after: auto;

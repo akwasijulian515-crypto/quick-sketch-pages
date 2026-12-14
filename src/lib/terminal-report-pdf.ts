@@ -46,6 +46,7 @@ export type TerminalReportPdfData = {
   showClassPosition?: boolean;
   showSubjectStatistics?: boolean;
   appendBillSlip?: boolean;
+  billDeliveryMode?: "embedded_footer" | "separate_sheet" | "none";
   billSlip?: TerminalBillSlip | null;
   template?: ReportTemplate;
   fictional?: boolean;
@@ -119,6 +120,23 @@ async function loadReportImage(
 export async function downloadTerminalReports(reports: TerminalReportPdfData[]) {
   const first = reports[0];
   if (!first) return;
+  const separateBills = reports.filter(
+    (report) => report.billDeliveryMode === "separate_sheet" && report.billSlip,
+  );
+  const reportOnly = reports.filter(
+    (report) => report.billDeliveryMode !== "separate_sheet",
+  );
+
+  if (separateBills.length > 0 && reportOnly.length === 0) {
+    const billDoc = new jsPDF({ unit: "mm", format: "a5", orientation: "portrait" });
+    separateBills.forEach((report, index) => {
+      if (index > 0) billDoc.addPage("a5", "portrait");
+      drawBillSlipPage(billDoc, report, true);
+    });
+    billDoc.save(`${separateBills.length === 1 ? separateBills[0]!.student.replaceAll(" ", "-") : "learner-bills"}-A5-bills.pdf`);
+    return;
+  }
+
   const doc = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
   for (const [index, report] of reports.entries()) {
     const crestImage = await loadReportImage(report.crestUrl, "school badge");
@@ -130,10 +148,22 @@ export async function downloadTerminalReports(reports: TerminalReportPdfData[]) 
     const stampImage = await loadReportImage(report.officialStampUrl, "official school stamp", 400);
     if (index > 0) doc.addPage();
     drawSinglePageReport(doc, report, crestImage, signatureImage, stampImage);
-    if (report.appendBillSlip && report.billSlip) {
+    if (
+      report.billDeliveryMode !== "separate_sheet" &&
+      report.billDeliveryMode !== "none" &&
+      (report.appendBillSlip !== false) &&
+      report.billSlip
+    ) {
       doc.addPage();
       drawBillSlipPage(doc, report);
     }
+  }
+
+  if (separateBills.length > 0) {
+    separateBills.forEach((report) => {
+      doc.addPage("a5", "portrait");
+      drawBillSlipPage(doc, report, true);
+    });
   }
   const filename =
     reports.length === 1
@@ -142,9 +172,13 @@ export async function downloadTerminalReports(reports: TerminalReportPdfData[]) 
   doc.save(filename);
 }
 
-function drawBillSlipPage(doc: jsPDF, report: TerminalReportPdfData) {
+function drawBillSlipPage(doc: jsPDF, report: TerminalReportPdfData, a5 = false) {
   const slip = report.billSlip;
   if (!slip) return;
+  if (a5) {
+    drawA5BillSlipPage(doc, report, slip);
+    return;
+  }
   const { deep, pale } = reportPalette(report.primaryColor);
   doc.setFillColor(...pale);
   doc.rect(0, 0, 210, 32, "F");
@@ -203,6 +237,70 @@ function drawBillSlipPage(doc: jsPDF, report: TerminalReportPdfData) {
   doc.setTextColor(95, 108, 102);
   doc.text("This bill summary is based on the school’s generated and locked term bill.", 105, 265, { align: "center" });
   doc.text("Please settle outstanding fees through the approved school payment channels.", 105, 271, { align: "center" });
+}
+
+function drawA5BillSlipPage(
+  doc: jsPDF,
+  report: TerminalReportPdfData,
+  slip: TerminalBillSlip,
+) {
+  const { deep, pale } = reportPalette(report.primaryColor);
+  doc.setFillColor(...pale);
+  doc.rect(0, 0, 148, 25, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(13);
+  doc.setTextColor(...deep);
+  doc.text(report.schoolName, 74, 11, { align: "center" });
+  doc.setFontSize(9);
+  doc.text(slip.billType === "admission" ? "ADMISSION BILL" : "NEXT-TERM BILL", 74, 19, { align: "center" });
+
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8);
+  doc.setTextColor(28, 42, 35);
+  doc.text(`Learner: ${report.student}`, 12, 34);
+  doc.text(`Admission no.: ${report.admission}`, 12, 40);
+  doc.text(`Class: ${report.className}`, 12, 46);
+
+  const rows = [
+    ["Tuition and term fees", slip.baseBillAmount],
+    ["Prior-term arrears", slip.priorArrearsAmount],
+    ["Unpaid daily fees", slip.dailyArrearsAmount],
+    ["Billing adjustment", slip.adjustmentAmount],
+  ] as const;
+
+  let y = 60;
+  doc.setFillColor(...deep);
+  doc.rect(12, y - 7, 124, 8, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(7);
+  doc.setTextColor(255, 255, 255);
+  doc.text("CHARGE", 15, y - 1);
+  doc.text("AMOUNT", 133, y - 1, { align: "right" });
+  doc.setTextColor(28, 42, 35);
+  y += 8;
+  rows.forEach(([label, amount]) => {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.text(label, 15, y);
+    doc.text(`${slip.currency} ${amount.toFixed(2)}`, 133, y, { align: "right" });
+    doc.setDrawColor(218, 224, 220);
+    doc.line(12, y + 3, 136, y + 3);
+    y += 11;
+  });
+
+  doc.setFillColor(...pale);
+  doc.roundedRect(12, y + 3, 124, 15, 2, 2, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(9);
+  doc.setTextColor(...deep);
+  doc.text("TOTAL AMOUNT DUE", 15, y + 13);
+  doc.setFontSize(11);
+  doc.text(`${slip.currency} ${slip.totalAmountDue.toFixed(2)}`, 133, y + 13, { align: "right" });
+
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7);
+  doc.setTextColor(95, 108, 102);
+  doc.text("Please settle outstanding fees through the approved school payment channels.", 74, 198, { align: "center" });
 }
 
 function drawSinglePageReport(

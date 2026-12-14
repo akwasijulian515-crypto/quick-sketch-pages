@@ -3,6 +3,7 @@ export type ReportCustomizationSettings = {
   show_class_position: boolean;
   show_subject_statistics: boolean;
   append_bill_slip: boolean;
+  bill_delivery_mode: "embedded_footer" | "separate_sheet" | "none";
   next_term_resumption_date: string | null;
   vacation_date: string | null;
   general_announcement: string;
@@ -18,6 +19,7 @@ export const defaultReportCustomizationSettings: ReportCustomizationSettings = {
   show_class_position: true,
   show_subject_statistics: false,
   append_bill_slip: true,
+  bill_delivery_mode: "embedded_footer",
   next_term_resumption_date: null,
   vacation_date: null,
   general_announcement: "",

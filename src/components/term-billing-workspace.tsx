@@ -37,6 +37,7 @@ type BillPreview = {
   existing_arrears: number | string;
   prior_arrears: number | string;
   daily_arrears: number | string;
+  fee_rule_outstanding: number | string;
   pending_payment_count: number;
   adjustment: number | string;
   total_amount_due: number | string;
@@ -89,7 +90,6 @@ export function TermBillingWorkspace() {
   const [loadingOptions, setLoadingOptions] = useState(true);
   const [previewing, setPreviewing] = useState(false);
   const [generating, setGenerating] = useState(false);
-  const [generated, setGenerated] = useState(false);
   const [blockedByPending, setBlockedByPending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -143,13 +143,11 @@ export function TermBillingWorkspace() {
     setPreviewing(true);
     setError("");
     setNotice("");
-    setGenerated(false);
     try {
       const result = await schoolApi<{
         bills: BillPreview[];
         blocked_by_pending_payments: boolean;
         configured_fee_count?: number;
-        locked?: boolean;
       }>(`${endpointRoot}/preview`, {
         method: "POST",
         body: JSON.stringify({
@@ -163,8 +161,6 @@ export function TermBillingWorkspace() {
       setBills(result.bills);
       setConfiguredFeeCount(result.configured_fee_count ?? 0);
       setBlockedByPending(result.blocked_by_pending_payments);
-      setGenerated(result.locked === true);
-      if (result.locked) setNotice("These bills are already generated and locked. Printing is still available.");
     } catch (previewError) {
       setBills([]);
       setBlockedByPending(false);
@@ -189,8 +185,7 @@ export function TermBillingWorkspace() {
             .map(([student_id, amount]) => ({ student_id, amount: Number(amount) })),
         }),
       });
-      setGenerated(true);
-      setNotice(`${result.generated_count} learner bills generated and locked for this term.`);
+      setNotice(`${result.generated_count} learner bills generated or refreshed for this term.`);
     } catch (generateError) {
       setError(generateError instanceof Error ? generateError.message : "Could not generate term bills");
     } finally {
@@ -200,7 +195,6 @@ export function TermBillingWorkspace() {
 
   function updateAdjustment(studentId: string, value: string) {
     setAdjustments((current) => ({ ...current, [studentId]: value }));
-    setGenerated(false);
   }
 
   return (
@@ -213,7 +207,7 @@ export function TermBillingWorkspace() {
           <div>
             <h2 className="font-display text-lg font-bold">Term billing workspace</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Preview fees and arrears before generating a locked bill for enrolled learners.
+              Preview live fees and arrears; regenerate to refresh bills after payments or balance changes.
             </p>
           </div>
         </div>
@@ -244,7 +238,6 @@ export function TermBillingWorkspace() {
                 setTermId(incomingTerm?.id ?? nextClassYear?.terms[0]?.id ?? "");
                 setBills([]);
                 setAdjustments({});
-                setGenerated(false);
               }}
               disabled={loadingOptions}
               className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
@@ -261,7 +254,6 @@ export function TermBillingWorkspace() {
                 setTermId(event.target.value);
                 setBills([]);
                 setAdjustments({});
-                setGenerated(false);
               }}
               disabled={loadingOptions || terms.length === 0}
               className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
@@ -288,7 +280,6 @@ export function TermBillingWorkspace() {
                 setBillType(event.target.value as "standard" | "admission");
                 setBills([]);
                 setAdjustments({});
-                setGenerated(false);
               }}
               className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
             >
@@ -327,15 +318,15 @@ export function TermBillingWorkspace() {
                 <Button type="button" size="sm" variant="outline" onClick={() => window.print()}>
                   <Printer className="mr-2 size-4" />Print bill sheets
                 </Button>
-                <Button type="button" size="sm" onClick={() => void generateBills()} disabled={generating || blockedByPending || generated}>
-                  {generating ? "Generating..." : generated ? "Bills locked" : "Generate & lock"}
+                <Button type="button" size="sm" onClick={() => void generateBills()} disabled={generating || blockedByPending}>
+                  {generating ? "Refreshing..." : "Generate or refresh"}
                 </Button>
               </div>
             </div>
             <div className="overflow-x-auto print:overflow-visible">
               <table className="w-full min-w-[820px] border-collapse text-left text-sm">
                 <thead className="bg-muted/60 text-xs text-muted-foreground">
-                  <tr>{["Learner", "Base / existing due", "Prior arrears", "Daily arrears", "Adjustment", "Total due"].map((heading) => <th key={heading} className="px-3 py-2 font-medium">{heading}</th>)}</tr>
+                  <tr>{["Learner", "Fee rule balance", "Prior arrears", "Daily arrears", "Adjustment", "Total due"].map((heading) => <th key={heading} className="px-3 py-2 font-medium">{heading}</th>)}</tr>
                 </thead>
                 <tbody className="divide-y divide-border/70">
                   {bills.map((bill) => {
@@ -351,7 +342,9 @@ export function TermBillingWorkspace() {
                           {bill.pending_payment_count > 0 && <span className="ml-1 inline-block rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-800">{bill.pending_payment_count} pending</span>}
                         </td>
                         <td className="px-3 py-3">{bill.currency} {money(base)}
-                          <p className="text-xs text-muted-foreground">{money(bill.existing_base)} existing · {money(bill.new_base)} new</p>
+                          <p className="text-xs text-muted-foreground">
+                            {money(bill.existing_base)} from recorded/part-paid fees · {money(bill.new_base)} with no payment record
+                          </p>
                         </td>
                         <td className="px-3 py-3">{bill.currency} {money(Number(bill.existing_arrears) + Number(bill.prior_arrears))}</td>
                         <td className="px-3 py-3">{bill.currency} {money(bill.daily_arrears)}</td>
@@ -362,7 +355,7 @@ export function TermBillingWorkspace() {
                             min={-Number(bill.new_base)}
                             value={currentAdjustment}
                             onChange={(event) => updateAdjustment(bill.student_id, event.target.value)}
-                            disabled={generated}
+
                             aria-label={`Adjustment for ${bill.name}`}
                             className="h-9 w-28 rounded-md border border-input bg-background px-2 text-right tabular-nums"
                           />
@@ -391,7 +384,7 @@ export function TermBillingWorkspace() {
                     </div>
                     <table className="mt-3 w-full text-sm">
                       <tbody>
-                        {bill.line_items.fees.map((item) => <tr key={`${bill.student_id}-${item.description}`}><td className="py-1">{item.description}{item.invoice_id ? " (existing invoice balance)" : ""}</td><td className="py-1 text-right">{bill.currency} {money(item.billable_amount ?? item.amount)}</td></tr>)}
+                        {bill.line_items.fees.map((item) => <tr key={`${bill.student_id}-${item.description}`}><td className="py-1">{item.description}{item.invoice_id ? " (remaining after verified payment)" : " (no payment recorded)"}</td><td className="py-1 text-right">{bill.currency} {money(item.billable_amount ?? item.amount)}</td></tr>)}
                         {Number(bill.prior_arrears) > 0 && <tr><td className="py-1">Prior-term unpaid balances</td><td className="py-1 text-right">{bill.currency} {money(bill.prior_arrears)}</td></tr>}
                         {Number(bill.daily_arrears) > 0 && <tr><td className="py-1">Unpaid daily attendance fees</td><td className="py-1 text-right">{bill.currency} {money(bill.daily_arrears)}</td></tr>}
                         {shownAdjustment !== 0 && <tr><td className="py-1">Adjustment</td><td className="py-1 text-right">{bill.currency} {money(shownAdjustment)}</td></tr>}

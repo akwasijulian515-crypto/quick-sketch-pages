@@ -218,6 +218,7 @@ type WorkflowSettings = {
   daily_fee_split_enabled: boolean;
   daily_fee_arrears_mode: "isolated" | "consolidated";
   append_bill_to_report: boolean;
+  bill_delivery_mode: "embedded_footer" | "separate_sheet" | "none";
 };
 
 type SplitFeeClass = { id: string; name: string };
@@ -243,6 +244,7 @@ function SchoolWorkflowSettings() {
     daily_fee_split_enabled: false,
     daily_fee_arrears_mode: "isolated",
     append_bill_to_report: false,
+    bill_delivery_mode: "none",
   });
   const [loading, setLoading] = useState(true);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
@@ -466,22 +468,26 @@ function SchoolWorkflowSettings() {
             <option value="consolidated">Combine with the term bill</option>
           </select>
         </label>
-        <div className="flex items-center justify-between gap-4 rounded-md border border-border px-3 py-2">
-          <div>
-            <p className="text-sm font-medium">Attach term bill to terminal reports</p>
-            <p className="text-xs text-muted-foreground">
-              Keep the report billing slip option in sync with report settings.
-            </p>
-          </div>
-          <Switch
-            aria-label="Attach term bill to terminal reports"
-            checked={settings.append_bill_to_report}
+        <label className="grid gap-2 rounded-md border border-border px-3 py-2 text-sm font-medium">
+          Next-term bill delivery
+          <select
+            value={settings.bill_delivery_mode}
             disabled={!settingsLoaded || loading || saving}
-            onCheckedChange={(checked) =>
-              setSettings((current) => ({ ...current, append_bill_to_report: checked }))
-            }
-          />
-        </div>
+            onChange={(event) => {
+              const mode = event.target.value as WorkflowSettings["bill_delivery_mode"];
+              setSettings((current) => ({
+                ...current,
+                bill_delivery_mode: mode,
+                append_bill_to_report: mode !== "none",
+              }));
+            }}
+            className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground"
+          >
+            <option value="embedded_footer">Add bill to terminal report</option>
+            <option value="separate_sheet">Print bill separately</option>
+            <option value="none">Do not include bill</option>
+          </select>
+        </label>
       </div>
       <div className="mt-4 flex flex-col gap-4 rounded-lg border border-primary/25 bg-primary/5 p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="max-w-3xl">

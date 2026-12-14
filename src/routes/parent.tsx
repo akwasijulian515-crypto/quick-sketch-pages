@@ -239,6 +239,7 @@ function ParentPortal() {
       showClassPosition: reportCustomization.show_class_position,
       showSubjectStatistics: reportCustomization.show_subject_statistics,
       appendBillSlip: reportCustomization.append_bill_slip,
+      billDeliveryMode: reportCustomization.bill_delivery_mode,
       billSlip: report.bill_slip ? {
         billType: report.bill_slip.bill_type,
         currency: report.bill_slip.currency,

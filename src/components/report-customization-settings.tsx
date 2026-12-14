@@ -58,7 +58,14 @@ type SettingsResponse = { report_customization_settings?: Partial<ReportCustomiz
 function mergeSettings(
   value: Partial<ReportCustomizationSettings> | undefined,
 ): ReportCustomizationSettings {
-  return { ...defaultReportCustomizationSettings, ...value };
+  const merged = { ...defaultReportCustomizationSettings, ...value };
+  if (!value?.bill_delivery_mode) {
+    merged.bill_delivery_mode = value?.append_bill_slip === false
+      ? "none"
+      : "embedded_footer";
+  }
+  merged.append_bill_slip = merged.bill_delivery_mode !== "none";
+  return merged;
 }
 
 export function ReportCustomizationSettingsPanel() {
@@ -202,11 +209,27 @@ export function ReportCustomizationSettingsPanel() {
                 checked={settings.show_subject_statistics}
                 onChange={(checked) => update("show_subject_statistics", checked)}
               />
-              <SettingToggle
-                label="Append next-term bill slip"
-                checked={settings.append_bill_slip}
-                onChange={(checked) => update("append_bill_slip", checked)}
-              />
+              <label className="grid gap-2 text-sm font-medium">
+                Next-term bill delivery
+                <select
+                  value={settings.bill_delivery_mode}
+                  onChange={(event) => {
+                    const mode = event.target.value as ReportCustomizationSettings["bill_delivery_mode"];
+                    setSettings((current) => ({
+                      ...current,
+                      bill_delivery_mode: mode,
+                      append_bill_slip: mode !== "none",
+                    }));
+                    setError("");
+                    setNotice("");
+                  }}
+                  className="h-10 rounded-md border border-input bg-background px-3"
+                >
+                  <option value="embedded_footer">Add bill to terminal report</option>
+                  <option value="separate_sheet">Print bill separately</option>
+                  <option value="none">Do not include bill</option>
+                </select>
+              </label>
             </section>
 
             <section className="space-y-4 rounded-md border border-border p-4">

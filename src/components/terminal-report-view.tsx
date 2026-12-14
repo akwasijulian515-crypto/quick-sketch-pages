@@ -50,7 +50,7 @@ export function TerminalReportView({ report, template = "bento" }: { report: Ter
             )}
           </div>
         )}
-        {report.appendBillSlip && report.billSlip && (
+        {report.appendBillSlip && report.billDeliveryMode !== "separate_sheet" && report.billDeliveryMode !== "none" && report.billSlip && (
           <section className="report-bill-slip" aria-label="Next-term bill summary">
             <div className="report-section-heading">
               <h4>{report.billSlip.billType === "admission" ? "Admission bill" : "Next-term bill"}</h4>

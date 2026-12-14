@@ -926,6 +926,12 @@ function defaultReportCustomizationSettingsFromColumns(
     show_class_position: settings["report_show_position"] !== false,
     show_subject_statistics: settings["report_show_class_benchmarks"] === true,
     append_bill_slip: settings["report_bill_mode"] !== "none",
+    bill_delivery_mode:
+      settings["report_bill_mode"] === "separate_sheet"
+        ? "separate_sheet"
+        : settings["report_bill_mode"] === "none"
+          ? "none"
+          : "embedded_footer",
     next_term_resumption_date: settings["report_reopening_date"]
       ? String(settings["report_reopening_date"]).slice(0, 10)
       : null,
@@ -1348,7 +1354,6 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
       const booleanFields = [
         "show_class_position",
         "show_subject_statistics",
-        "append_bill_slip",
         "enable_qr_verification",
         "include_serial_number",
         "withhold_unpaid_reports",
@@ -1357,6 +1362,16 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
         if (typeof rawSettings[field] !== "boolean")
           return badRequest(`Choose whether ${field.replaceAll("_", " ")} is enabled`);
       }
+
+      const billDeliveryMode =
+        rawSettings["bill_delivery_mode"] ??
+        (rawSettings["append_bill_slip"] === false ? "none" : "embedded_footer");
+      if (
+        billDeliveryMode !== "embedded_footer" &&
+        billDeliveryMode !== "separate_sheet" &&
+        billDeliveryMode !== "none"
+      )
+        return badRequest("Choose a supported next-term bill delivery mode");
 
       const dateFields = [
         "next_term_resumption_date",
@@ -1405,7 +1420,8 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
         grading_scale: gradingScale,
         show_class_position: rawSettings["show_class_position"] as boolean,
         show_subject_statistics: rawSettings["show_subject_statistics"] as boolean,
-        append_bill_slip: rawSettings["append_bill_slip"] as boolean,
+        append_bill_slip: billDeliveryMode !== "none",
+        bill_delivery_mode: billDeliveryMode,
         next_term_resumption_date:
           rawSettings["next_term_resumption_date"] == null
             ? null
@@ -1439,7 +1455,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
                 end,
                 report_show_position = ${settings.show_class_position},
                 report_show_class_benchmarks = ${settings.show_subject_statistics},
-                report_bill_mode = case when ${settings.append_bill_slip} then 'embedded_footer' else 'none' end,
+                report_bill_mode = ${settings.bill_delivery_mode},
                 report_vacation_date = ${settings.vacation_date}::date,
                 report_reopening_date = ${settings.next_term_resumption_date}::date,
                 report_institutional_notice = ${settings.general_announcement},
@@ -2023,71 +2039,6 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
         adjustments.set(studentId, amount);
       }
 
-      const savedSnapshots = await withDatabaseContext(
-        sql,
-        { schoolId: school.schoolId },
-        (tx) => tx`
-          select snapshot.student_id, student.first_name, student.last_name,
-                 student.admission_number, class.name as class_name,
-                 snapshot.target_term_id, snapshot.source_term_id,
-                 snapshot.base_bill_amount, snapshot.arrears_amount,
-                 snapshot.daily_arrears_amount, snapshot.adjustment_amount,
-                 snapshot.total_amount_due, snapshot.line_items,
-                 coalesce(snapshot.line_items->>'is_new_admission', 'false')::boolean as is_new_admission,
-                 coalesce(snapshot.line_items->>'existing_base', '0')::numeric as existing_base,
-                 coalesce(snapshot.line_items->>'new_base', '0')::numeric as new_base,
-                 coalesce(snapshot.line_items->>'prior_arrears', '0')::numeric as prior_arrears,
-                 coalesce(snapshot.line_items->>'pending_payment_count', '0')::int as pending_payment_count,
-                 coalesce(snapshot.line_items->>'currency', 'GHS') as currency
-          from term_bill_snapshots snapshot
-          join students student on student.id = snapshot.student_id
-            and student.school_id = snapshot.school_id
-          join classes class on class.id = snapshot.target_class_id
-            and class.school_id = snapshot.school_id
-          where snapshot.school_id = ${school.schoolId}::uuid
-            and snapshot.target_class_id = ${classId}::uuid
-            and snapshot.target_term_id = ${targetTermId}::uuid
-            and snapshot.bill_type = ${billType}
-          order by student.last_name, student.first_name, student.admission_number
-        `,
-      );
-      if (savedSnapshots.length > 0) {
-        if (!url.pathname.endsWith("/preview"))
-          return json({ error: "Bills for this learner group and term are already locked" }, 409);
-        const savedBills = savedSnapshots.map((row) => ({
-          student_id: String(row["student_id"]),
-          name: `${String(row["first_name"])} ${String(row["last_name"])}`,
-          admission_number: row["admission_number"] ?? null,
-          class_name: row["class_name"],
-          target_term_id: String(row["target_term_id"]),
-          source_term_id: row["source_term_id"] ? String(row["source_term_id"]) : null,
-          is_new_admission: row["is_new_admission"] === true,
-          currency: String(row["currency"] ?? "GHS"),
-          existing_base: Number(row["existing_base"] ?? 0),
-          new_base: Number(row["new_base"] ?? 0),
-          existing_arrears: Number(row["arrears_amount"] ?? 0) - Number(row["prior_arrears"] ?? 0) -
-            Number(row["daily_arrears_amount"] ?? 0),
-          prior_arrears: Number(row["prior_arrears"] ?? 0),
-          daily_arrears: Number(row["daily_arrears_amount"] ?? 0),
-          pending_payment_count: Number(row["pending_payment_count"] ?? 0),
-          adjustment: Number(row["adjustment_amount"] ?? 0),
-          total_amount_due: Number(row["total_amount_due"] ?? 0),
-          line_items: row["line_items"],
-        }));
-        const configuredFeeCount = savedBills.reduce((count, bill) => {
-          const feeItems = bill.line_items && typeof bill.line_items === "object"
-            ? (bill.line_items as { fees?: unknown[] }).fees
-            : undefined;
-          return count + (Array.isArray(feeItems) ? feeItems.length : 0);
-        }, 0);
-        return json({
-          bills: savedBills,
-          blocked_by_pending_payments: false,
-          configured_fee_count: configuredFeeCount,
-          locked: true,
-        });
-      }
-
       const previewRows = await withDatabaseContext(
         sql,
         { schoolId: school.schoolId },
@@ -2365,6 +2316,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
           existing_arrears: existingArrears,
           prior_arrears: priorArrears,
           daily_arrears: dailyArrears,
+          fee_rule_outstanding: existingBase + newBase,
           pending_payment_count: pendingPaymentCount,
           adjustment,
           total_amount_due: total,
@@ -2380,6 +2332,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
             existing_arrears: existingArrears,
             prior_arrears: priorArrears,
             pending_payment_count: pendingPaymentCount,
+            fee_rule_outstanding: existingBase + newBase,
             is_new_admission: row["is_new_admission"] === true,
           },
         });
@@ -2456,16 +2409,6 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
               prior_arrears_amount numeric, currency text, source_invoice_items jsonb
             )
           ),
-          duplicate_guard as materialized (
-            select exists (
-              select 1 from input
-              join term_bill_snapshots existing
-                on existing.school_id = ${school.schoolId}::uuid
-                and existing.student_id = input.student_id
-                and existing.target_term_id = input.target_term_id
-                and existing.bill_type = ${billType}
-            ) as has_existing
-          ),
           snapshots as (
             insert into term_bill_snapshots
               (id, school_id, student_id, source_term_id, target_term_id, target_class_id,
@@ -2476,8 +2419,18 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
                    ${billType}, input.arrears_amount, input.daily_arrears_amount,
                    input.base_bill_amount, input.adjustment_amount, input.total_amount_due,
                    input.line_items, ${school.userId}::uuid
-            from input cross join duplicate_guard
-            where not duplicate_guard.has_existing
+            from input
+            on conflict (school_id, student_id, target_term_id, bill_type)
+            do update set
+              source_term_id = excluded.source_term_id,
+              target_class_id = excluded.target_class_id,
+              arrears_amount = excluded.arrears_amount,
+              daily_arrears_amount = excluded.daily_arrears_amount,
+              base_bill_amount = excluded.base_bill_amount,
+              adjustment_amount = excluded.adjustment_amount,
+              total_amount_due = excluded.total_amount_due,
+              line_items = excluded.line_items,
+              generated_by_user_id = excluded.generated_by_user_id
             returning id, student_id
           ),
           attach_existing as (
@@ -2490,6 +2443,28 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
               and invoice.school_id = ${school.schoolId}::uuid
               and invoice.term_bill_snapshot_id is null
             returning invoice.id
+          ),
+          refresh_main_invoices as (
+            update invoices invoice
+            set amount_due = input.new_base_amount + input.prior_arrears_amount
+                  + input.adjustment_amount
+                  + case when ${dailyMode} = 'consolidated' then input.daily_arrears_amount else 0 end,
+                base_amount_due = input.new_base_amount + input.adjustment_amount,
+                arrears_amount = input.prior_arrears_amount
+                  + case when ${dailyMode} = 'consolidated' then input.daily_arrears_amount else 0 end,
+                currency = input.currency,
+                status = case
+                  when input.new_base_amount + input.prior_arrears_amount + input.adjustment_amount
+                    + case when ${dailyMode} = 'consolidated' then input.daily_arrears_amount else 0 end > 0
+                  then 'issued'::invoice_status
+                  else 'void'::invoice_status
+                end,
+                updated_at = now()
+            from input
+            join snapshots on snapshots.student_id = input.student_id
+            where invoice.term_bill_snapshot_id = snapshots.id
+              and invoice.description in ('Term bill', 'Admission bill')
+            returning invoice.id, invoice.student_id, invoice.term_bill_snapshot_id
           ),
           main_invoices as (
             insert into invoices
@@ -2510,7 +2485,25 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
             where input.new_base_amount + input.prior_arrears_amount
                   + input.adjustment_amount
                   + case when ${dailyMode} = 'consolidated' then input.daily_arrears_amount else 0 end > 0
+              and not exists (
+                select 1 from invoices existing
+                where existing.term_bill_snapshot_id = snapshots.id
+                  and existing.description in ('Term bill', 'Admission bill')
+              )
             returning id, student_id, term_bill_snapshot_id
+          ),
+          billed_invoices as materialized (
+            select refresh.id, refresh.student_id, refresh.term_bill_snapshot_id
+            from refresh_main_invoices refresh
+            union
+            select inserted.id, inserted.student_id, inserted.term_bill_snapshot_id
+            from main_invoices inserted
+          ),
+          arrears_ledger_cleanup as (
+            delete from invoice_arrears ledger
+            where ledger.destination_invoice_id in (
+              select billed.id from billed_invoices billed
+            )
           ),
           arrears_ledger as (
             insert into invoice_arrears
@@ -2519,12 +2512,43 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
             select ${school.schoolId}::uuid, (source_item.value->>'invoice_id')::uuid,
                    main_invoices.id, (source_item.value->>'source_term_id')::uuid,
                    input.target_term_id, (source_item.value->>'amount')::numeric
-            from main_invoices
+            from billed_invoices main_invoices
             join input on input.student_id = main_invoices.student_id
             cross join lateral jsonb_array_elements(input.source_invoice_items) source_item(value)
             where (source_item.value->>'amount')::numeric > 0
             on conflict (source_invoice_id, destination_invoice_id) do nothing
             returning id
+          ),
+          refresh_daily_invoices as (
+            update invoices invoice
+            set amount_due = input.daily_arrears_amount,
+                base_amount_due = 0,
+                arrears_amount = input.daily_arrears_amount,
+                currency = input.currency,
+                status = case when input.daily_arrears_amount > 0
+                  then 'issued'::invoice_status
+                  else 'void'::invoice_status
+                end,
+                updated_at = now()
+            from input
+            join snapshots on snapshots.student_id = input.student_id
+            where ${dailyMode} = 'isolated'
+              and invoice.term_bill_snapshot_id = snapshots.id
+              and invoice.description = 'Daily fee arrears'
+            returning invoice.id
+          ),
+          clear_consolidated_daily_invoices as (
+            update invoices invoice
+            set amount_due = 0,
+                arrears_amount = 0,
+                status = 'void'::invoice_status,
+                updated_at = now()
+            from input
+            join snapshots on snapshots.student_id = input.student_id
+            where ${dailyMode} = 'consolidated'
+              and invoice.term_bill_snapshot_id = snapshots.id
+              and invoice.description = 'Daily fee arrears'
+            returning invoice.id
           ),
           daily_invoices as (
             insert into invoices
@@ -2537,6 +2561,11 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
             from input
             join snapshots on snapshots.student_id = input.student_id
             where ${dailyMode} = 'isolated' and input.daily_arrears_amount > 0
+              and not exists (
+                select 1 from invoices existing
+                where existing.term_bill_snapshot_id = snapshots.id
+                  and existing.description = 'Daily fee arrears'
+              )
             returning id
           ),
           mark_sources as (
@@ -2551,14 +2580,10 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
               and source_invoice.rolled_forward_at is null
             returning source_invoice.id
           )
-          select duplicate_guard.has_existing,
-                 (select count(*)::int from snapshots) as generated_count
-          from duplicate_guard
+          select (select count(*)::int from snapshots) as generated_count
           `,
         ],
       );
-      if (rows[0]?.["has_existing"] === true)
-        return json({ error: "A bill is already generated for one or more learners in this term" }, 409);
       if (Number(rows[0]?.["generated_count"] ?? 0) !== records.length)
         throw new Error("Term bills were not generated for every learner");
       return json({ generated_count: records.length }, 201);
@@ -2571,10 +2596,12 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
           { schoolId: school.schoolId },
           (tx) =>
             tx`
-            select class_teachers_can_record_daily_fees, attendance_print_format,
-                   daily_fee_split_enabled, daily_fee_arrears_mode, append_bill_to_report
-            from school_workflow_settings
-            where school_id = ${school.schoolId}::uuid
+            select w.class_teachers_can_record_daily_fees, w.attendance_print_format,
+                   w.daily_fee_split_enabled, w.daily_fee_arrears_mode, w.append_bill_to_report,
+                   s.report_bill_mode
+            from school_workflow_settings w
+            join schools s on s.id = w.school_id
+            where w.school_id = ${school.schoolId}::uuid
           `,
         );
         return json({
@@ -2586,6 +2613,12 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
           daily_fee_split_enabled: rows[0]?.["daily_fee_split_enabled"] === true,
           daily_fee_arrears_mode: String(rows[0]?.["daily_fee_arrears_mode"] ?? "isolated"),
           append_bill_to_report: rows[0]?.["append_bill_to_report"] === true,
+          bill_delivery_mode:
+            rows[0]?.["report_bill_mode"] === "separate_sheet"
+              ? "separate_sheet"
+              : rows[0]?.["report_bill_mode"] === "none"
+                ? "none"
+                : "embedded_footer",
         });
       }
 
@@ -2597,7 +2630,12 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
       const printFormat = body["attendance_print_format"];
       const dailyFeeSplitEnabled = body["daily_fee_split_enabled"];
       const dailyFeeArrearsMode = body["daily_fee_arrears_mode"] ?? "isolated";
-      const appendBillToReport = body["append_bill_to_report"] ?? false;
+      const appendBillToReport =
+        body["bill_delivery_mode"] === undefined
+          ? body["append_bill_to_report"] ?? false
+          : body["bill_delivery_mode"] !== "none";
+      const billDeliveryMode = body["bill_delivery_mode"] ??
+        (appendBillToReport ? "embedded_footer" : "none");
       if (typeof allowClassTeacherFees !== "boolean") {
         return badRequest("Choose whether class teachers may record daily fees");
       }
@@ -2613,6 +2651,12 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
       if (typeof appendBillToReport !== "boolean") {
         return badRequest("Choose whether to append the term bill to reports");
       }
+      if (
+        billDeliveryMode !== "embedded_footer" &&
+        billDeliveryMode !== "separate_sheet" &&
+        billDeliveryMode !== "none"
+      )
+        return badRequest("Choose a supported next-term bill delivery mode");
       const rows = await withDatabaseContext(
         sql,
         { schoolId: school.schoolId },
@@ -2642,12 +2686,13 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
           synced_school as (
             update schools
             set report_customization_settings = jsonb_set(
-                  coalesce(report_customization_settings, '{}'::jsonb),
+                  jsonb_set(
+                    coalesce(report_customization_settings, '{}'::jsonb),
+                    '{bill_delivery_mode}', to_jsonb(${billDeliveryMode}::text), true
+                  ),
                   '{append_bill_slip}', to_jsonb(saved_settings.append_bill_to_report), true
                 ),
-                report_bill_mode = case
-                  when saved_settings.append_bill_to_report then 'embedded_footer' else 'none'
-                end
+                report_bill_mode = ${billDeliveryMode}
             from saved_settings
             where schools.id = saved_settings.school_id
             returning schools.id
@@ -2665,6 +2710,8 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
         daily_fee_split_enabled: rows[0]["daily_fee_split_enabled"] === true,
         daily_fee_arrears_mode: String(rows[0]["daily_fee_arrears_mode"]),
         append_bill_to_report: rows[0]["append_bill_to_report"] === true,
+        bill_delivery_mode:
+          billDeliveryMode,
       });
     }
 
