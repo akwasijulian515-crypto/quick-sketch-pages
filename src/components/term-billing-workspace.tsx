@@ -6,7 +6,14 @@ import { Button } from "@/components/ui/button";
 import { useTenantBranding } from "@/components/tenant-branding-provider";
 
 type SchoolClass = { id: string; name: string; academic_year_id: string; academic_year_name: string };
-type Term = { id: string; name: string; is_current: boolean };
+type Term = {
+  id: string;
+  name: string;
+  starts_on: string;
+  ends_on: string;
+  is_current: boolean;
+  is_closed: boolean;
+};
 type AcademicYear = { id: string; name: string; is_current: boolean; terms: Term[] };
 type BillFeeLine = {
   description: string;
@@ -105,8 +112,11 @@ export function TermBillingWorkspace() {
         yearResult.academic_years.find((year) => year.id === initialClass?.academic_year_id) ??
         initialYear;
       setClassId((current) => current || initialClass?.id || "");
-      const initialTerm = classYear?.terms.find((term) => term.is_current) ?? classYear?.terms[0];
-      setTermId((current) => current || initialTerm?.id || "");
+      const today = new Date().toISOString().slice(0, 10);
+      const incomingTerm =
+        classYear?.terms.find((term) => term.starts_on > today && !term.is_closed) ??
+        classYear?.terms.find((term) => term.is_current && !term.is_closed);
+      setTermId((current) => current || incomingTerm?.id || classYear?.terms[0]?.id || "");
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Could not load billing periods");
     } finally {
@@ -221,7 +231,14 @@ export function TermBillingWorkspace() {
               onChange={(event) => {
                 const nextClass = classes.find((item) => item.id === event.target.value);
                 setClassId(event.target.value);
-                setTermId(nextClass ? years.find((year) => year.id === nextClass.academic_year_id)?.terms[0]?.id ?? "" : "");
+                const nextClassYear = nextClass
+                  ? years.find((year) => year.id === nextClass.academic_year_id)
+                  : undefined;
+                const today = new Date().toISOString().slice(0, 10);
+                const incomingTerm =
+                  nextClassYear?.terms.find((term) => term.starts_on > today && !term.is_closed) ??
+                  nextClassYear?.terms.find((term) => term.is_current && !term.is_closed);
+                setTermId(incomingTerm?.id ?? nextClassYear?.terms[0]?.id ?? "");
                 setBills([]);
                 setAdjustments({});
                 setGenerated(false);
@@ -247,7 +264,17 @@ export function TermBillingWorkspace() {
               className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
             >
               <option value="">Choose term</option>
-              {terms.map((term) => <option key={term.id} value={term.id}>{term.name}{term.is_current ? " · Current" : ""}</option>)}
+              {terms.map((term) => {
+                const today = new Date().toISOString().slice(0, 10);
+                const label = term.starts_on > today
+                  ? " · Incoming"
+                  : term.is_current
+                    ? " · Current"
+                    : term.is_closed
+                      ? " · Closed"
+                      : "";
+                return <option key={term.id} value={term.id}>{term.name}{label}</option>;
+              })}
             </select>
           </label>
           <label className="space-y-1 text-xs font-medium text-muted-foreground">
@@ -273,7 +300,7 @@ export function TermBillingWorkspace() {
           </div>
         </div>
         <p className="text-xs text-muted-foreground">
-          Only active learners enrolled in the selected class during the target term are included.
+          Bills use fee rules configured for the incoming target term. Prior-term unpaid invoices and daily-fee arrears are added separately.
           New-admission fee rules are generated separately from standard bills.
         </p>
 
