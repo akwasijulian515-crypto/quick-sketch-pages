@@ -50,6 +50,20 @@ export function TerminalReportView({ report, template = "bento" }: { report: Ter
             )}
           </div>
         )}
+        {report.appendBillSlip && report.billSlip && (
+          <section className="report-bill-slip" aria-label="Next-term bill summary">
+            <div className="report-section-heading">
+              <h4>{report.billSlip.billType === "admission" ? "Admission bill" : "Next-term bill"}</h4>
+              <span>Generated bill summary</span>
+            </div>
+            <dl className="grid grid-cols-2 gap-3 text-sm">
+              <div><dt className="report-label">Tuition and term fees</dt><dd className="mt-1 font-semibold">{report.billSlip.currency} {report.billSlip.baseBillAmount.toFixed(2)}</dd></div>
+              <div><dt className="report-label">Prior and daily arrears</dt><dd className="mt-1 font-semibold">{report.billSlip.currency} {(report.billSlip.priorArrearsAmount + report.billSlip.dailyArrearsAmount).toFixed(2)}</dd></div>
+              <div><dt className="report-label">Adjustment</dt><dd className="mt-1 font-semibold">{report.billSlip.currency} {report.billSlip.adjustmentAmount.toFixed(2)}</dd></div>
+              <div><dt className="report-label">Total amount due</dt><dd className="mt-1 font-semibold">{report.billSlip.currency} {report.billSlip.totalAmountDue.toFixed(2)}</dd></div>
+            </dl>
+          </section>
+        )}
         <footer className="report-signatures">
           <div className="report-signature-block">
             <span className="report-signature-line" />

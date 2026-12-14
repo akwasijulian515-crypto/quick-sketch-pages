@@ -3251,6 +3251,22 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
                     'attendance_total', r.attendance_total,
                     'teacher_remark', r.teacher_remark,
                     'headteacher_remark', r.headteacher_remark,
+                    'bill_slip', (select jsonb_build_object(
+                      'bill_type', s.bill_type,
+                      'currency', coalesce(s.line_items->>'currency', 'GHS'),
+                      'base_bill_amount', s.base_bill_amount,
+                      'arrears_amount', s.arrears_amount,
+                      'daily_arrears_amount', s.daily_arrears_amount,
+                      'adjustment_amount', s.adjustment_amount,
+                      'total_amount_due', s.total_amount_due,
+                      'line_items', s.line_items
+                    )
+                    from term_bill_snapshots s
+                    where s.school_id = r.school_id
+                      and s.student_id = r.student_id
+                      and s.target_term_id = r.term_id
+                    order by s.created_at desc
+                    limit 1),
                     'term_balance_due', coalesce((
                       select greatest(sum(i.amount_due - coalesce(paid.paid_amount, 0)), 0)::numeric(12,2)
                       from invoices i
@@ -6206,6 +6222,22 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
                    )) as attendance_total,
                    r.teacher_remark,
                    r.headteacher_remark, r.promotion_status, r.published_at,
+                   (select jsonb_build_object(
+                     'bill_type', s.bill_type,
+                     'currency', coalesce(s.line_items->>'currency', 'GHS'),
+                     'base_bill_amount', s.base_bill_amount,
+                     'arrears_amount', s.arrears_amount,
+                     'daily_arrears_amount', s.daily_arrears_amount,
+                     'adjustment_amount', s.adjustment_amount,
+                     'total_amount_due', s.total_amount_due,
+                     'line_items', s.line_items
+                   )
+                   from term_bill_snapshots s
+                   where s.school_id = st.school_id
+                     and s.student_id = st.id
+                     and s.target_term_id = t.id
+                   order by s.created_at desc
+                   limit 1) as bill_slip,
                    case when r.published_at is not null then coalesce((
                      select jsonb_agg(jsonb_build_object(
                        'subject_id', i.subject_id, 'subject_name', s.name,

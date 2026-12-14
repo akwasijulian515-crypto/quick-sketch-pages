@@ -75,6 +75,16 @@ type PublishedReport = {
   attendance_total: number | null;
   teacher_remark: string | null;
   headteacher_remark: string | null;
+  bill_slip: {
+    bill_type: "standard" | "admission";
+    currency: string;
+    base_bill_amount: number | string;
+    arrears_amount: number | string;
+    daily_arrears_amount: number | string;
+    adjustment_amount: number | string;
+    total_amount_due: number | string;
+    line_items: Record<string, unknown>;
+  } | null;
   items: {
     subject_name: string;
     total_score: number | string | null;
@@ -228,6 +238,17 @@ function ParentPortal() {
       vacationDate: reportCustomization.vacation_date,
       showClassPosition: reportCustomization.show_class_position,
       showSubjectStatistics: reportCustomization.show_subject_statistics,
+      appendBillSlip: reportCustomization.append_bill_slip,
+      billSlip: report.bill_slip ? {
+        billType: report.bill_slip.bill_type,
+        currency: report.bill_slip.currency,
+        baseBillAmount: Number(report.bill_slip.base_bill_amount),
+        arrearsAmount: Number(report.bill_slip.arrears_amount),
+        dailyArrearsAmount: Number(report.bill_slip.daily_arrears_amount),
+        priorArrearsAmount: Number(report.bill_slip.line_items?.prior_arrears ?? 0),
+        adjustmentAmount: Number(report.bill_slip.adjustment_amount),
+        totalAmountDue: Number(report.bill_slip.total_amount_due),
+      } : null,
       results: report.items.map((item) => ({
         subject: item.subject_name,
         score: Number(item.total_score ?? 0),

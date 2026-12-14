@@ -13,6 +13,17 @@ export type TerminalReportSubject = {
   exam?: number | null;
 };
 
+export type TerminalBillSlip = {
+  billType: "standard" | "admission";
+  currency: string;
+  baseBillAmount: number;
+  arrearsAmount: number;
+  dailyArrearsAmount: number;
+  priorArrearsAmount: number;
+  adjustmentAmount: number;
+  totalAmountDue: number;
+};
+
 export type TerminalReportPdfData = {
   schoolName: string;
   primaryColor: string;
@@ -34,6 +45,8 @@ export type TerminalReportPdfData = {
   vacationDate?: string | null;
   showClassPosition?: boolean;
   showSubjectStatistics?: boolean;
+  appendBillSlip?: boolean;
+  billSlip?: TerminalBillSlip | null;
   template?: ReportTemplate;
   fictional?: boolean;
   promotionStatus?: string;
@@ -117,12 +130,79 @@ export async function downloadTerminalReports(reports: TerminalReportPdfData[]) 
     const stampImage = await loadReportImage(report.officialStampUrl, "official school stamp", 400);
     if (index > 0) doc.addPage();
     drawSinglePageReport(doc, report, crestImage, signatureImage, stampImage);
+    if (report.appendBillSlip && report.billSlip) {
+      doc.addPage();
+      drawBillSlipPage(doc, report);
+    }
   }
   const filename =
     reports.length === 1
       ? `${first.student.replaceAll(" ", "-")}-${resolveReportTemplate(first.template)}-terminal-report.pdf`
       : `${first.className.replaceAll(" ", "-")}-terminal-reports.pdf`;
   doc.save(filename);
+}
+
+function drawBillSlipPage(doc: jsPDF, report: TerminalReportPdfData) {
+  const slip = report.billSlip;
+  if (!slip) return;
+  const { deep, pale } = reportPalette(report.primaryColor);
+  doc.setFillColor(...pale);
+  doc.rect(0, 0, 210, 32, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(16);
+  doc.setTextColor(...deep);
+  doc.text(report.schoolName, 105, 14, { align: "center" });
+  doc.setFontSize(11);
+  doc.text(slip.billType === "admission" ? "ADMISSION BILL" : "NEXT-TERM BILL", 105, 22, { align: "center" });
+
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.setTextColor(28, 42, 35);
+  doc.text(`Learner: ${report.student}`, 18, 43);
+  doc.text(`Admission no.: ${report.admission}`, 18, 49);
+  doc.text(`Class: ${report.className}`, 18, 55);
+  doc.text(`Term: ${report.term}`, 18, 61);
+
+  const rows = [
+    ["Tuition and term fees", slip.baseBillAmount],
+    ["Prior-term arrears", slip.priorArrearsAmount],
+    ["Unpaid daily fees", slip.dailyArrearsAmount],
+    ["Billing adjustment", slip.adjustmentAmount],
+  ] as const;
+  let y = 76;
+  doc.setFillColor(...deep);
+  doc.rect(18, y - 7, 174, 9, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8);
+  doc.setTextColor(255, 255, 255);
+  doc.text("CHARGE", 22, y - 1);
+  doc.text("AMOUNT", 188, y - 1, { align: "right" });
+  doc.setTextColor(28, 42, 35);
+  y += 8;
+  rows.forEach(([label, amount]) => {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(10);
+    doc.text(label, 22, y);
+    doc.text(`${slip.currency} ${amount.toFixed(2)}`, 188, y, { align: "right" });
+    doc.setDrawColor(218, 224, 220);
+    doc.line(18, y + 3, 192, y + 3);
+    y += 12;
+  });
+
+  doc.setFillColor(...pale);
+  doc.roundedRect(18, y + 4, 174, 18, 2, 2, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(11);
+  doc.setTextColor(...deep);
+  doc.text("TOTAL AMOUNT DUE", 22, y + 15);
+  doc.setFontSize(14);
+  doc.text(`${slip.currency} ${slip.totalAmountDue.toFixed(2)}`, 188, y + 15, { align: "right" });
+
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8);
+  doc.setTextColor(95, 108, 102);
+  doc.text("This bill summary is based on the school’s generated and locked term bill.", 105, 265, { align: "center" });
+  doc.text("Please settle outstanding fees through the approved school payment channels.", 105, 271, { align: "center" });
 }
 
 function drawSinglePageReport(
