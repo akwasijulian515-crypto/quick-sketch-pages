@@ -2039,6 +2039,52 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
         adjustments.set(studentId, amount);
       }
 
+      const nextTermRows = await withDatabaseContext(
+        sql,
+        { schoolId: school.schoolId },
+        (tx) => tx`
+          with current_term as (
+            select t.id, t.academic_year_id, t.ends_on
+            from terms t
+            join classes c on c.school_id = t.school_id
+              and c.academic_year_id = t.academic_year_id
+              and c.id = ${classId}::uuid
+            where t.school_id = ${school.schoolId}::uuid
+              and current_date between t.starts_on and t.ends_on
+            order by t.starts_on desc
+            limit 1
+          ),
+          next_term as (
+            select t.id
+            from current_term c
+            join terms t on t.school_id = ${school.schoolId}::uuid
+              and t.academic_year_id = c.academic_year_id
+              and t.starts_on > c.ends_on
+              and not t.is_closed
+            order by t.starts_on asc
+            limit 1
+          ),
+          fallback_next as (
+            select t.id
+            from terms t
+            join classes c on c.school_id = t.school_id
+              and c.academic_year_id = t.academic_year_id
+              and c.id = ${classId}::uuid
+            where t.school_id = ${school.schoolId}::uuid
+              and t.starts_on > current_date
+              and not t.is_closed
+            order by t.starts_on asc
+            limit 1
+          )
+          select coalesce((select id from next_term), (select id from fallback_next)) as next_term_id
+        `,
+      );
+      const resolvedNextTermId = nextTermRows[0]?.["next_term_id"]
+        ? String(nextTermRows[0]["next_term_id"])
+        : null;
+      if (resolvedNextTermId && resolvedNextTermId !== String(targetTermId))
+        return badRequest("The target term must be the next term after the current term");
+
       const previewRows = await withDatabaseContext(
         sql,
         { schoolId: school.schoolId },

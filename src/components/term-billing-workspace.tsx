@@ -77,6 +77,19 @@ async function schoolApi<T>(path: string, init?: RequestInit): Promise<T> {
 
 const money = (value: number | string) => Number(value || 0).toFixed(2);
 
+function resolveNextTerm(terms: Term[]): Term | undefined {
+  const ordered = [...terms].sort((left, right) => left.starts_on.localeCompare(right.starts_on));
+  const currentIndex = ordered.findIndex((term) => term.is_current);
+  if (currentIndex >= 0) {
+    return ordered.slice(currentIndex + 1).find((term) => !term.is_closed) ??
+      ordered.slice(currentIndex + 1)[0];
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  return ordered.find((term) => term.starts_on > today && !term.is_closed) ??
+    ordered.find((term) => !term.is_closed);
+}
+
 export function TermBillingWorkspace() {
   const { schoolName, primaryColor } = useTenantBranding();
   const [classes, setClasses] = useState<SchoolClass[]>([]);
@@ -113,11 +126,8 @@ export function TermBillingWorkspace() {
         yearResult.academic_years.find((year) => year.id === initialClass?.academic_year_id) ??
         initialYear;
       setClassId((current) => current || initialClass?.id || "");
-      const today = new Date().toISOString().slice(0, 10);
-      const incomingTerm =
-        classYear?.terms.find((term) => term.starts_on > today && !term.is_closed) ??
-        classYear?.terms.find((term) => term.is_current && !term.is_closed);
-      setTermId((current) => current || incomingTerm?.id || classYear?.terms[0]?.id || "");
+      const incomingTerm = resolveNextTerm(classYear?.terms ?? []);
+      setTermId((current) => current || incomingTerm?.id || "");
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Could not load billing periods");
     } finally {
@@ -132,6 +142,7 @@ export function TermBillingWorkspace() {
   const selectedClass = classes.find((item) => item.id === classId);
   const selectedYear = years.find((year) => year.id === selectedClass?.academic_year_id);
   const terms = useMemo(() => selectedYear?.terms ?? [], [selectedYear]);
+  const nextTerm = useMemo(() => resolveNextTerm(terms), [terms]);
   const endpointRoot = billType === "admission" ? "/api/school/admission-fees" : "/api/school/term-billing";
   const pendingCount = bills.reduce((total, bill) => total + Number(bill.pending_payment_count), 0);
 
@@ -231,11 +242,8 @@ export function TermBillingWorkspace() {
                 const nextClassYear = nextClass
                   ? years.find((year) => year.id === nextClass.academic_year_id)
                   : undefined;
-                const today = new Date().toISOString().slice(0, 10);
-                const incomingTerm =
-                  nextClassYear?.terms.find((term) => term.starts_on > today && !term.is_closed) ??
-                  nextClassYear?.terms.find((term) => term.is_current && !term.is_closed);
-                setTermId(incomingTerm?.id ?? nextClassYear?.terms[0]?.id ?? "");
+                const incomingTerm = resolveNextTerm(nextClassYear?.terms ?? []);
+                setTermId(incomingTerm?.id ?? "");
                 setBills([]);
                 setAdjustments({});
               }}
@@ -255,21 +263,14 @@ export function TermBillingWorkspace() {
                 setBills([]);
                 setAdjustments({});
               }}
-              disabled={loadingOptions || terms.length === 0}
+              disabled={loadingOptions || !nextTerm}
               className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
             >
-              <option value="">Choose term</option>
-              {terms.map((term) => {
-                const today = new Date().toISOString().slice(0, 10);
-                const label = term.starts_on > today
-                  ? " · Incoming"
-                  : term.is_current
-                    ? " · Current"
-                    : term.is_closed
-                      ? " · Closed"
-                      : "";
-                return <option key={term.id} value={term.id}>{term.name}{label}</option>;
-              })}
+              {nextTerm ? (
+                <option value={nextTerm.id}>{nextTerm.name} · Target / next term</option>
+              ) : (
+                <option value="">No next term configured</option>
+              )}
             </select>
           </label>
           <label className="space-y-1 text-xs font-medium text-muted-foreground">
