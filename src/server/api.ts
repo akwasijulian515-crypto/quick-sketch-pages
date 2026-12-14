@@ -2187,7 +2187,6 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
             join invoices invoice on invoice.school_id = ${school.schoolId}::uuid
               and invoice.student_id = roster.student_id and invoice.status <> 'void'
               and ${billType} = 'standard'
-              and invoice.rolled_forward_at is null
             left join class_fees source_fee on source_fee.id = invoice.class_fee_id
               and source_fee.school_id = invoice.school_id
             left join term_bill_snapshots source_snapshot
