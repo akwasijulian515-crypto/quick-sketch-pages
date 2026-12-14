@@ -267,7 +267,7 @@ function LoginPage() {
         crestUrl: membership.crestUrl ?? null,
         reportTemplate: membership.reportTemplate ?? "bento",
       });
-      if (membership.role === "school_admin") navigate({ to: "/school-admin" });
+      if (membership.role === "school_admin") navigate({ to: "/dashboard" });
       else if (membership.role === "teacher") navigate({ to: "/teacher" });
       else if (membership.role === "finance") navigate({ to: "/finance" });
       else if (membership.role === "parent") navigate({ to: "/parent" });
