@@ -2296,7 +2296,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
                  roster.is_new_admission,
                  coalesce(fee_totals.existing_base, 0) as existing_base,
                  coalesce(fee_totals.new_base, 0) as new_base,
-                 coalesce(fee_totals.existing_arrears, 0) as existing_arrears,
+                 0::numeric as existing_arrears,
                  coalesce(prior_totals.amount, 0) as prior_arrears,
                  coalesce(daily_totals.amount, 0) as daily_arrears,
                  coalesce(fee_totals.pending_count, 0)

@@ -59,7 +59,9 @@ async function schoolApi<T>(path: string, init?: RequestInit): Promise<T> {
     const message =
       payload && typeof payload === "object" && "error" in payload && typeof payload.error === "string"
         ? payload.error
-        : "The term billing request failed";
+        : payload && typeof payload === "object" && "message" in payload && typeof payload.message === "string"
+          ? payload.message
+          : `The term billing request failed (${response.status})`;
     throw new Error(message);
   }
   return payload as T;
