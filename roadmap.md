@@ -1,5 +1,8 @@
 # Roadmap
 
+- [ ] Safely retire legacy term/admission bill generation, preserve historical records, and remove frozen bill attachments from reports.
+- [ ] Verify retirement guards, historical archive presentation, and unchanged financial-record counts.
+
 - [ ] Reorganise Payments into Record, Validation, Receipts, and Fee Rules; verify mobile and desktop flows without changing payment behaviour.
 
 - [ ] Build three tenant-branded terminal-report layouts, admin design picker, live report previews, and matching PDFs (frontend only).

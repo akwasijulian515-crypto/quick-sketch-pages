@@ -9,8 +9,12 @@ export const Route = createFileRoute("/term-billing")({
       { title: "Term billing — Klasora" },
       {
         name: "description",
-        content: "Preview and generate refreshable term fee bills for enrolled learners.",
+        content: "Review preserved historical bills while Klasora transitions to live term billing.",
       },
+      { property: "og:title", content: "Term billing — Klasora" },
+      { property: "og:description", content: "Historical bill records and safe transition to live term billing." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: TermBillingPage,
@@ -23,8 +27,7 @@ function TermBillingPage() {
         <div className="mb-5">
           <h1 className="font-display text-3xl font-bold">Term billing</h1>
           <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-          Preview term charges, resolve pending payments, and generate refreshed bills for the
-            selected class and term.
+            Your financial history stays intact while the previous billing approach is replaced.
           </p>
         </div>
         <TermBillingWorkspace />
