@@ -1,9 +1,64 @@
 import { createAuthClient } from "@neondatabase/neon-js/auth";
 import { BetterAuthVanillaAdapter } from "@neondatabase/neon-js/auth/vanilla/adapters";
 
+const retryDelays = [500, 1500];
+
+function requestPath(input: RequestInfo | URL) {
+  const rawUrl =
+    typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  try {
+    const origin = typeof window === "undefined" ? "http://localhost" : window.location.origin;
+    return new URL(rawUrl, origin).pathname;
+  } catch {
+    return "";
+  }
+}
+
+function shouldRetryAuthRequest(input: RequestInfo | URL, init?: RequestInit) {
+  const method =
+    init?.method ??
+    (typeof Request !== "undefined" && input instanceof Request ? input.method : "GET");
+  if (method.toUpperCase() === "GET") return true;
+  if (method.toUpperCase() !== "POST") return false;
+  const path = requestPath(input);
+  return path.endsWith("/sign-in/email") || path.endsWith("/token");
+}
+
+export async function fetchWithTransientRetry(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  if (!shouldRetryAuthRequest(input, init)) return fetch(input, init);
+
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const request =
+        typeof Request !== "undefined" && input instanceof Request ? input.clone() : input;
+      const response = await fetch(request, init);
+      if (
+        ![502, 503, 504].includes(response.status) ||
+        attempt >= retryDelays.length
+      ) {
+        return response;
+      }
+    } catch (error) {
+      const signal =
+        init?.signal ??
+        (typeof Request !== "undefined" && input instanceof Request ? input.signal : undefined);
+      if (signal?.aborted || !(error instanceof TypeError) || attempt >= retryDelays.length) {
+        throw error;
+      }
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+  }
+}
+
 const createDefaultClient = (url: string) =>
   createAuthClient(url, {
-    adapter: BetterAuthVanillaAdapter({ fetchOptions: { credentials: "include" } }),
+    adapter: BetterAuthVanillaAdapter({
+      fetchOptions: { credentials: "include", customFetchImpl: fetchWithTransientRetry },
+    }),
   }) as Extract<ReturnType<typeof createAuthClient>, { signIn: unknown }>;
 type NeonAuthClient = ReturnType<typeof createDefaultClient>;
 
@@ -17,7 +72,7 @@ export function ensureNeonAuthClient(): Promise<NeonAuthClient | null> {
   if (neonAuthClient) return Promise.resolve(neonAuthClient);
   if (typeof window === "undefined") return Promise.resolve(null);
   if (!initPromise) {
-    initPromise = fetch("/api/auth/config")
+    initPromise = fetchWithTransientRetry("/api/auth/config")
       .then((response) => (response.ok ? response.json() : null))
       .then((payload: { authUrl?: string | null } | null) => {
         if (payload?.authUrl) neonAuthClient = createDefaultClient(payload.authUrl);

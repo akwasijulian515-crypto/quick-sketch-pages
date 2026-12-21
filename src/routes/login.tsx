@@ -3,7 +3,11 @@ import { Building2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 
 import { useTenantBranding } from "../components/tenant-branding-provider";
-import { ensureNeonAuthClient, getNeonAccessToken } from "../auth/client";
+import {
+  ensureNeonAuthClient,
+  fetchWithTransientRetry,
+  getNeonAccessToken,
+} from "../auth/client";
 import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/login")({
@@ -220,7 +224,9 @@ function LoginPage() {
       const contextUrl = previewTenant
         ? `/api/auth/context?tenant=${encodeURIComponent(previewTenant)}`
         : "/api/auth/context";
-      const response = await fetch(contextUrl, { headers: { authorization: `Bearer ${token}` } });
+      const response = await fetchWithTransientRetry(contextUrl, {
+        headers: { authorization: `Bearer ${token}` },
+      });
       const payload = (await response.json().catch(() => null)) as {
         error?: string;
         membership?: {
@@ -274,7 +280,12 @@ function LoginPage() {
       else if (membership.role === "student") navigate({ to: "/student" });
       else throw new Error("This account role is not supported yet");
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "Sign-in failed");
+      const detail = submitError instanceof Error ? submitError.message : "Sign-in failed";
+      setError(
+        /failed to fetch|networkerror|load failed|network request failed/i.test(detail)
+          ? "We couldn't reach the sign-in service. Check your connection and try again; the request was automatically retried."
+          : detail,
+      );
     } finally {
       setBusy(false);
     }
