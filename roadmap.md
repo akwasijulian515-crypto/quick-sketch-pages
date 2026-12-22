@@ -1,5 +1,9 @@
 # Roadmap
 
+- [ ] Implement live term bills, copied fee items, stable payment allocations, audited corrections, and reconciliation gates without deleting financial history.
+- [ ] Connect generation/recalculation previews, payment desk, live statements, parent bills, and printable downloads.
+- [ ] Apply the additive migration, reconcile provable legacy accounts, and verify the Ama example, reversals, concurrency, tenant isolation, and mobile/desktop screens.
+
 - [x] Safely retire legacy term/admission bill generation, preserve historical records, and remove frozen bill attachments from reports.
 - [x] Verify retirement guards (22 passing tests), historical archive presentation (390/768/1280px fixture checks), and unchanged financial-record counts.
 
