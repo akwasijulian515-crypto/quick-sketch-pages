@@ -15,6 +15,15 @@ Keep database/migrations/0001–0030 unchanged. invoices, payments, invoice_arre
 
 Read-only pre-change counts on the connected database: 30 term snapshots, 68 invoices, 97 payments, 1 invoice-arrears link. These are counts only, not a financial reconciliation or backup.
 
+## Retirement verification completed
+
+- Re-ran `bun test src/lib/billing-retirement.test.ts`: 22 tests passed, including role verification, cross-tenant denial, read-only archive access, and all four retired aliases refusing billing execution.
+- Ran `oj typecheck -b --noEmit`: passed. No platform build-log entry was available during this verification turn.
+- Checked `/term-billing` in Chromium at 390, 768, and 1280px widths using intercepted API/auth responses and explicitly fictional records. Historical amount presentation, absence of generation controls, refresh, empty state, error state, recovery, and no horizontal overflow all passed; no page errors were recorded.
+- Re-read the connected Neon database counts using SELECT only: 30 term snapshots, 68 invoices, 97 payments, and 1 invoice-arrears link, matching the pre-change counts. Counts do not verify individual balances or replace a financial reconciliation.
+- The browser checks exercised the running UI with fixtures, not a real signed-in school account. Live account sign-in and payment recording were not exercised. No database writes or migrations were made during verification.
+- The replacement live billing system remains a separate implementation phase; retirement completion does not enable new bill generation.
+
 ## Replacement design and cutover gate
 
 Implement live billing in a subsequent phase using existing students, classes, academic periods, fee rules, payment verification, and tenant authorization. Do not build a second unrelated payment system.
