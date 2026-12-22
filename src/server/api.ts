@@ -95,6 +95,169 @@ async function isPlatformAdmin(request: Request, env: RuntimeEnv) {
   return false;
 }
 
+async function platformAdminActorId(request: Request, env: RuntimeEnv) {
+  if (!env.DATABASE_URL) return null;
+  const sql = database(env);
+  let staticTokenAuthorized = false;
+  for (const token of platformTokensFromRequest(request)) {
+    if (env.PLATFORM_ADMIN_TOKEN && token === env.PLATFORM_ADMIN_TOKEN) {
+      staticTokenAuthorized = true;
+      continue;
+    }
+    if (!hasAuthConfig(env)) continue;
+    const identity = await authenticateNeonToken(token, env);
+    if (!identity) continue;
+    const rows = await withDatabaseContext(
+      sql,
+      { userEmail: identity.email },
+      (tx) => tx`
+        select u.id
+        from users u
+        join memberships m on m.user_id = u.id
+        where lower(u.email) = ${identity.email}
+          and m.role = 'super_admin'
+          and m.school_id is null
+          and m.active
+        limit 1
+      `,
+    );
+    if (rows[0]?.["id"]) return String(rows[0]["id"]);
+  }
+  if (!staticTokenAuthorized) return null;
+  const rows = await withDatabaseContext(
+    sql,
+    { platformAdmin: true },
+    (tx) => tx`
+      select distinct u.id
+      from users u
+      join memberships m on m.user_id = u.id
+      where m.role = 'super_admin' and m.school_id is null and m.active
+      limit 2
+    `,
+  );
+  return rows.length === 1 && rows[0]?.["id"] ? String(rows[0]["id"]) : null;
+}
+
+type PlatformBillingAccountPreview = {
+  school_id: string;
+  school_name: string;
+  subdomain: string;
+  student_id: string;
+  student_name: string;
+  admission_number: string | null;
+  legacy_balance: string;
+  verified_paid: string;
+  opening_adjustment: string;
+  unresolved: number;
+  pending: number;
+  currencies: number;
+  fingerprint: string;
+  blockers: string[];
+};
+
+async function globalBillingPreview(sql: ReturnType<typeof database>) {
+  const schools = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
+    select id, name, subdomain
+    from schools
+    order by id
+  `);
+  const accounts: PlatformBillingAccountPreview[] = [];
+  for (const school of schools) {
+    const schoolId = String(school["id"]);
+    const rows = await withDatabaseContext(sql, { schoolId, platformAdmin: true }, (tx) => tx`
+      select st.id as student_id, st.first_name || ' ' || st.last_name as student_name,
+             st.admission_number,
+             preview.data->>'legacy_balance' as legacy_balance,
+             preview.data->>'verified_paid' as verified_paid,
+             preview.data->>'opening_adjustment' as opening_adjustment,
+             (preview.data->>'unresolved')::int as unresolved,
+             (preview.data->>'pending')::int as pending,
+             (preview.data->>'currencies')::int as currencies,
+             preview.data->>'fingerprint' as fingerprint
+      from students st
+      cross join lateral (
+        select live_reconciliation(${schoolId}::uuid, st.id) as data
+      ) preview
+      where st.school_id = ${schoolId}::uuid
+        and not exists (
+          select 1 from live_billing_accounts account
+          where account.school_id = st.school_id and account.student_id = st.id
+        )
+        and (
+          st.active
+          or exists (
+            select 1 from invoices invoice
+            where invoice.school_id = st.school_id and invoice.student_id = st.id
+              and invoice.status <> 'void'
+          )
+          or exists (
+            select 1 from payments payment
+            where payment.school_id = st.school_id and payment.student_id = st.id
+          )
+        )
+      order by st.last_name, st.first_name, st.id
+    `);
+    for (const row of rows) {
+      const unresolved = Number(row["unresolved"] ?? 0);
+      const pending = Number(row["pending"] ?? 0);
+      const currencies = Number(row["currencies"] ?? 0);
+      const blockers = [
+        ...(unresolved > 0 ? [`${unresolved} invoice(s) need a confirmed term/class`] : []),
+        ...(pending > 0 ? [`${pending} payment(s) are pending`] : []),
+        ...(currencies > 0 ? [`${currencies} record(s) use unsupported currency`] : []),
+      ];
+      accounts.push({
+        school_id: schoolId,
+        school_name: String(school["name"]),
+        subdomain: String(school["subdomain"]),
+        student_id: String(row["student_id"]),
+        student_name: String(row["student_name"]),
+        admission_number: row["admission_number"] ? String(row["admission_number"]) : null,
+        legacy_balance: String(row["legacy_balance"] ?? "0"),
+        verified_paid: String(row["verified_paid"] ?? "0"),
+        opening_adjustment: String(row["opening_adjustment"] ?? "0"),
+        unresolved,
+        pending,
+        currencies,
+        fingerprint: String(row["fingerprint"]),
+        blockers,
+      });
+    }
+  }
+  accounts.sort((a, b) =>
+    a.school_id.localeCompare(b.school_id) || a.student_id.localeCompare(b.student_id),
+  );
+  const fingerprintInput = JSON.stringify({
+    schools: schools.map((school) => String(school["id"])),
+    accounts: accounts.map((account) => [
+      account.school_id,
+      account.student_id,
+      account.fingerprint,
+      account.blockers,
+    ]),
+  });
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(fingerprintInput),
+  );
+  const fingerprint = Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  const schoolSummaries = schools.map((school) => {
+    const schoolId = String(school["id"]);
+    const schoolAccounts = accounts.filter((account) => account.school_id === schoolId);
+    return {
+      id: schoolId,
+      name: String(school["name"]),
+      subdomain: String(school["subdomain"]),
+      accounts: schoolAccounts.length,
+      eligible: schoolAccounts.filter((account) => account.blockers.length === 0).length,
+      blocked: schoolAccounts.filter((account) => account.blockers.length > 0).length,
+    };
+  });
+  return { accounts, fingerprint, schools: schoolSummaries };
+}
+
 function platformSessionCookie(
   token: string,
   request: Request,
@@ -7939,6 +8102,87 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
         return json({ error: "That school subdomain is already in use" }, 409);
       throw error;
     }
+  }
+
+  if (url.pathname === "/api/platform/billing-reconciliation") {
+    if (!env.DATABASE_URL || (!env.PLATFORM_ADMIN_TOKEN && !hasAuthConfig(env)))
+      return json({ error: "Platform API is not configured" }, 503);
+    if (!(await isPlatformAdmin(request, env))) return json({ error: "Unauthorized" }, 401);
+    const sql = database(env);
+    const actorId = await platformAdminActorId(request, env);
+
+    if (request.method === "GET") {
+      const preview = await globalBillingPreview(sql);
+      return json({ ...preview, can_execute: actorId !== null });
+    }
+    if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+    if (!actorId)
+      return json(
+        { error: "A unique active Super Admin account is required for an auditable reconciliation" },
+        403,
+      );
+
+    const payload: unknown = await request.json().catch(() => null);
+    if (!payload || typeof payload !== "object" || Array.isArray(payload))
+      return badRequest("A JSON request body is required");
+    const body = payload as Record<string, unknown>;
+    const expectedFingerprint =
+      typeof body["fingerprint"] === "string" ? body["fingerprint"].trim() : "";
+    const reason = typeof body["reason"] === "string" ? body["reason"].trim() : "";
+    if (!/^[0-9a-f]{64}$/i.test(expectedFingerprint))
+      return badRequest("Refresh the preview before reconciling");
+    if (reason.length < 3 || reason.length > 500)
+      return badRequest("Enter a reconciliation reason between 3 and 500 characters");
+    if (body["approve_all_opening_adjustments"] !== true)
+      return badRequest("Explicitly approve all opening adjustments in the preview");
+
+    const preview = await globalBillingPreview(sql);
+    if (preview.fingerprint !== expectedFingerprint)
+      return json(
+        { error: "Records changed after the preview. Refresh and review the updated totals." },
+        409,
+      );
+    const eligible = preview.accounts.filter((account) => account.blockers.length === 0);
+    if (eligible.length === 0)
+      return json({ error: "There are no eligible learner accounts to reconcile" }, 409);
+
+    try {
+      await withDatabaseContext(sql, { platformAdmin: true }, (tx) =>
+        eligible.flatMap((account) => [
+          tx`select set_config('app.school_id', ${account.school_id}, true)`,
+          tx`select live_reconcile(
+            ${account.school_id}::uuid,
+            ${account.student_id}::uuid,
+            ${actorId}::uuid,
+            ${account.fingerprint},
+            ${reason},
+            true
+          )`,
+        ]),
+      );
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        /records changed|already reconciled|resolve missing periods|opening adjustment|confirmed bill period|does not match the accepted balance/i.test(
+          error.message,
+        )
+      )
+        return json(
+          { error: `The batch was rolled back without reconciling accounts: ${error.message}` },
+          409,
+        );
+      throw error;
+    }
+    return json({
+      reconciled_accounts: eligible.length,
+      blocked_accounts: preview.accounts.length - eligible.length,
+      schools: preview.schools.map((school) => ({
+        ...school,
+        reconciled: preview.accounts.filter(
+          (account) => account.school_id === school.id && account.blockers.length === 0,
+        ).length,
+      })),
+    });
   }
 
   const schoolStatusMatch = url.pathname.match(/^\/api\/platform\/schools\/([0-9a-f-]+)\/status$/i);

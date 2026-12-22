@@ -43,6 +43,7 @@ const navigation = [
 
 const platformNavigation = [
   { label: "School directory", to: "/admin", icon: Building2, group: "Platform" },
+  { label: "Bulk billing reconciliation", to: "/platform-billing", icon: WalletCards, group: "Platform" },
 ] as const;
 
 const schoolAdminNavigation = [

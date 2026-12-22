@@ -24,6 +24,7 @@ import { Route as GuestRouteImport } from './routes/guest'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ParentRouteImport } from './routes/parent'
 import { Route as PaymentsRouteImport } from './routes/payments'
+import { Route as PlatformBillingRouteImport } from './routes/platform-billing'
 import { Route as ReconciliationRouteImport } from './routes/reconciliation'
 import { Route as SchoolAdminRouteImport } from './routes/school-admin'
 import { Route as SignupRouteImport } from './routes/signup'
@@ -112,6 +113,11 @@ const PaymentsRoute = PaymentsRouteImport.update({
   path: '/payments',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlatformBillingRoute = PlatformBillingRouteImport.update({
+  id: '/platform-billing',
+  path: '/platform-billing',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ReconciliationRoute = ReconciliationRouteImport.update({
   id: '/reconciliation',
   path: '/reconciliation',
@@ -189,6 +195,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/parent': typeof ParentRoute
   '/payments': typeof PaymentsRoute
+  '/platform-billing': typeof PlatformBillingRoute
   '/reconciliation': typeof ReconciliationRoute
   '/school-admin': typeof SchoolAdminRoute
   '/signup': typeof SignupRoute
@@ -218,6 +225,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/parent': typeof ParentRoute
   '/payments': typeof PaymentsRoute
+  '/platform-billing': typeof PlatformBillingRoute
   '/reconciliation': typeof ReconciliationRoute
   '/school-admin': typeof SchoolAdminRoute
   '/signup': typeof SignupRoute
@@ -248,6 +256,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/parent': typeof ParentRoute
   '/payments': typeof PaymentsRoute
+  '/platform-billing': typeof PlatformBillingRoute
   '/reconciliation': typeof ReconciliationRoute
   '/school-admin': typeof SchoolAdminRoute
   '/signup': typeof SignupRoute
@@ -279,6 +288,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/parent'
     | '/payments'
+    | '/platform-billing'
     | '/reconciliation'
     | '/school-admin'
     | '/signup'
@@ -308,6 +318,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/parent'
     | '/payments'
+    | '/platform-billing'
     | '/reconciliation'
     | '/school-admin'
     | '/signup'
@@ -337,6 +348,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/parent'
     | '/payments'
+    | '/platform-billing'
     | '/reconciliation'
     | '/school-admin'
     | '/signup'
@@ -367,6 +379,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   ParentRoute: typeof ParentRoute
   PaymentsRoute: typeof PaymentsRoute
+  PlatformBillingRoute: typeof PlatformBillingRoute
   ReconciliationRoute: typeof ReconciliationRoute
   SchoolAdminRoute: typeof SchoolAdminRoute
   SignupRoute: typeof SignupRoute
@@ -487,6 +500,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PaymentsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/platform-billing': {
+      id: '/platform-billing'
+      path: '/platform-billing'
+      fullPath: '/platform-billing'
+      preLoaderRoute: typeof PlatformBillingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/reconciliation': {
       id: '/reconciliation'
       path: '/reconciliation'
@@ -601,6 +621,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   ParentRoute: ParentRoute,
   PaymentsRoute: PaymentsRoute,
+  PlatformBillingRoute: PlatformBillingRoute,
   ReconciliationRoute: ReconciliationRoute,
   SchoolAdminRoute: SchoolAdminRoute,
   SignupRoute: SignupRoute,

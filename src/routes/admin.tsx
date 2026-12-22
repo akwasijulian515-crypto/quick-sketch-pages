@@ -5,8 +5,8 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { SchoolShell } from "@/components/school-shell";
 import { usePlatformSession } from "@/hooks/use-platform-session";
+import { platformApiFetch } from "@/lib/platform-api";
 import { cn } from "@/lib/utils";
-import { getNeonAccessToken } from "../auth/client";
 
 export const Route = createFileRoute("/admin")({ head: () => ({ meta: [{ title: "Super Admin — Klasora" }, { name: "description", content: "Manage school tenants, onboarding, and platform controls." }] }), component: SuperAdminPage });
 
@@ -59,19 +59,6 @@ function downloadSchoolDirectoryCsv(schools: School[], rootDomain: string | null
   link.download = `klasora-school-directory-${new Date().toISOString().slice(0, 10)}.csv`;
   link.click();
   URL.revokeObjectURL(objectUrl);
-}
-
-async function platformApiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
-  const headers = new Headers(init.headers);
-  try {
-    headers.set("authorization", `Bearer ${await getNeonAccessToken()}`);
-  } catch {
-    // The HttpOnly platform-token session cookie can still authorize this request.
-  }
-  const response = await fetch(input, { ...init, headers });
-  if (response.status === 401)
-    window.dispatchEvent(new Event("platform-session-expired"));
-  return response;
 }
 
 function SuperAdminPage() {
