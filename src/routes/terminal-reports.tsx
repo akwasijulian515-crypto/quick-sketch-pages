@@ -8,6 +8,11 @@ import { Input } from "@/components/ui/input";
 import { SchoolShell } from "@/components/school-shell";
 import { useTenantBranding } from "@/components/tenant-branding-provider";
 import type { TerminalReportPdfData } from "@/lib/terminal-report-pdf";
+import {
+  headteacherRemarkForAverage,
+  isGeneratedHeadteacherRemark,
+  reportAverage,
+} from "@/lib/headteacher-remarks";
 import { useReportDesign } from "@/lib/report-design";
 import { TerminalReportView } from "@/components/terminal-report-view";
 import {
@@ -247,7 +252,10 @@ function TerminalReportsPage() {
               attitude: report.attitude ?? "",
               interest: report.interest ?? "",
               teacher_remark: report.teacher_remark ?? "",
-              headteacher_remark: report.headteacher_remark ?? "",
+              headteacher_remark:
+                report.headteacher_remark && !isGeneratedHeadteacherRemark(report.headteacher_remark)
+                  ? report.headteacher_remark
+                  : headteacherRemarkForAverage(reportAverage(report.items)),
               promotion_status: report.promotion_status ?? "",
             },
           ]),
@@ -588,6 +596,7 @@ function TerminalReportsPage() {
         ) : (
           <div className="mt-4 space-y-3">
             {reports.map((report) => {
+              const average = reportAverage(report.items);
               const profile = profiles[report.student_id] ?? {
                 conduct: "",
                 attitude: "",
@@ -731,6 +740,11 @@ function TerminalReportsPage() {
                     {canPublish && (
                       <label className="space-y-1 text-xs font-medium text-muted-foreground">
                         Headteacher remark
+                        <span className="block text-xs font-normal">
+                          {average === null
+                            ? "A remark will be suggested when subject marks are available."
+                            : `Auto-filled from the ${average.toFixed(1)}% average; edit it as needed.`}
+                        </span>
                         <textarea
                           value={profile.headteacher_remark}
                           maxLength={2000}
