@@ -1,8 +1,15 @@
-import { database, resolveRuntimeEnv, withDatabaseContext, type RuntimeEnv } from "./database";
+import {
+  database,
+  resolveRuntimeEnv,
+  withDatabaseContext,
+  withReadonlyDatabaseContextBatch,
+  type RuntimeEnv,
+} from "./database";
 import { resolveTenant } from "./tenant";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { createTransport } from "nodemailer";
 import { retiredBillingResponse } from "../lib/billing-retirement";
+import { createSchoolDataArchive } from "../lib/school-data-archive";
 
 type SchoolRecord = {
   id: string;
@@ -1117,6 +1124,77 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
             reportTemplate: String(school["report_template"] ?? "bento"),
           }
         : null,
+    });
+  }
+
+  if (url.pathname === "/api/school/data-archive") {
+    if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+    const school = await requireSchoolAdminContext(request, env);
+    if (school instanceof Response) return school;
+    const sql = database(env);
+    const scopedTables = await withDatabaseContext(sql, { schoolId: school.schoolId }, (tx) => tx`
+      select distinct column_info.table_name
+      from information_schema.columns column_info
+      join information_schema.tables table_info
+        on table_info.table_schema = column_info.table_schema
+        and table_info.table_name = column_info.table_name
+      where column_info.table_schema = 'public'
+        and column_info.column_name = 'school_id'
+        and table_info.table_type = 'BASE TABLE'
+      order by column_info.table_name
+    `);
+    const tableNames = scopedTables
+      .map((row) => row["table_name"])
+      .filter(
+        (name): name is string =>
+          typeof name === "string" && /^[a-z][a-z0-9_]*$/.test(name),
+      );
+    if (!tableNames.includes("students") || !tableNames.includes("payments")) {
+      return json({ error: "Could not identify all school-owned data tables for export" }, 500);
+    }
+
+    const tableNamesForArchive = ["schools", "users", ...tableNames];
+    const tableResults = await withReadonlyDatabaseContextBatch(
+      sql,
+      { schoolId: school.schoolId },
+      (tx) => [
+        tx.query(
+          "select to_jsonb(school_row) as record from public.schools school_row where school_row.id = $1::uuid",
+          [school.schoolId],
+        ),
+        tx.query(
+          `select to_jsonb(user_row) as record
+           from public.users user_row
+           where exists (
+             select 1 from public.memberships membership_row
+             where membership_row.school_id = $1::uuid
+               and membership_row.user_id = user_row.id
+           )
+           order by user_row.id`,
+          [school.schoolId],
+        ),
+        ...tableNames.map((tableName) =>
+          tx.query(
+            `select to_jsonb(archive_row) as record
+             from public."${tableName}" archive_row
+             where archive_row.school_id = $1::uuid`,
+            [school.schoolId],
+          ),
+        ),
+      ],
+    );
+    const tables = tableNamesForArchive.map((name, index) => ({
+      name,
+      rows: (tableResults[index] ?? []).map((row) => row["record"]),
+    }));
+    const archive = createSchoolDataArchive(school.schoolName, school.subdomain, tables);
+    const date = new Date().toISOString().slice(0, 10);
+    return new Response(archive, {
+      headers: {
+        "cache-control": "no-store",
+        "content-type": "application/zip",
+        "content-disposition": `attachment; filename="school-data-${school.subdomain}-${date}.zip"`,
+      },
     });
   }
 

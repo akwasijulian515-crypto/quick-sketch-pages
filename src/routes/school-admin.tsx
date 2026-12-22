@@ -4,6 +4,7 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
+  Download,
   FileText,
   Link2,
   Plus,
@@ -188,6 +189,7 @@ function SchoolAdminPage() {
           />
         </section>
         <SchoolProfileEditor />
+        <SchoolDataArchiveDownload />
           </>
         )}
         {section === "accounts" && <PortalAccountSetup />}
@@ -1353,6 +1355,106 @@ function SchoolProfileEditor() {
           </div>
         </form>
       )}
+    </section>
+  );
+}
+
+function SchoolDataArchiveDownload() {
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [error, setError] = useState("");
+
+  async function downloadArchive() {
+    setDownloading(true);
+    setError("");
+    try {
+      const url = new URL("/api/school/data-archive", window.location.origin);
+      const tenant =
+        new URLSearchParams(window.location.search).get("tenant") ??
+        sessionStorage.getItem("hg-school");
+      if (tenant) url.searchParams.set("tenant", tenant);
+      const response = await fetchWithNeonAuth(`${url.pathname}${url.search}`);
+      if (!response.ok) {
+        const payload: unknown = await response.json().catch(() => null);
+        const message =
+          payload &&
+          typeof payload === "object" &&
+          "error" in payload &&
+          typeof payload.error === "string"
+            ? payload.error
+            : "Could not create the school data archive";
+        throw new Error(message);
+      }
+
+      const archive = await response.blob();
+      if (archive.size === 0) throw new Error("The school data archive was empty");
+      const objectUrl = URL.createObjectURL(archive);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download =
+        /filename="([^"]+)"/i.exec(response.headers.get("content-disposition") ?? "")?.[1] ??
+        "school-data-archive.zip";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      setDialogOpen(false);
+    } catch (downloadError) {
+      setError(
+        downloadError instanceof Error
+          ? downloadError.message
+          : "Could not create the school data archive",
+      );
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  return (
+    <section className="glass-panel mt-4 rounded-lg p-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="font-display text-xl font-bold">School data archive</h2>
+          <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
+            Download a portable ZIP of school records for safekeeping or migration to another system.
+          </p>
+        </div>
+        <Button variant="outline" onClick={() => setDialogOpen(true)}>
+          <Download />
+          Download archive
+        </Button>
+      </div>
+      {error && (
+        <p role="alert" className="mt-4 rounded-md border border-destructive/30 px-3 py-2 text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Download school data archive?</DialogTitle>
+            <DialogDescription>
+              The ZIP contains school records, learner and staff details, attendance, assessments,
+              reports, financial history, and account identities in JSON files. Stored school images
+              and settings are included where present. Login credentials and active sessions are
+              excluded.
+            </DialogDescription>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            This archive contains personal and financial information. Store it securely. Creating
+            it will not delete or change any school records.
+          </p>
+          <DialogFooter>
+            <Button variant="outline" disabled={downloading} onClick={() => setDialogOpen(false)}>
+              Cancel
+            </Button>
+            <Button disabled={downloading} onClick={() => void downloadArchive()}>
+              <Download />
+              {downloading ? "Preparing archive..." : "Download archive"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

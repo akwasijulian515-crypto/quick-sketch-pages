@@ -5,6 +5,7 @@
 - [ ] Connect generation/recalculation previews, payment desk, live statements, and parent bills.
 - [x] Hide historical bill snapshots from the term-billing workspace and add individual/bulk live-term PDF printing.
 - [x] Generate the full closed-term cohort in one atomic next-term batch without duplicating existing bills.
+- [x] Add a school-admin-only, read-only ZIP archive of tenant data with a manifest and row counts.
 - [x] Add a Super Admin all-school reconciliation preview and single atomic approval, leaving blocked accounts unchanged.
 - [ ] Apply migrations 0032 and 0033, then reconcile eligible accounts through the reviewed Super Admin flow and verify balances, reversals, concurrency, tenant isolation, and mobile/desktop screens.
 

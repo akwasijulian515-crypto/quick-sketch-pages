@@ -80,3 +80,25 @@ export function withDatabaseContext(
     return rows;
   });
 }
+
+export function withReadonlyDatabaseContextBatch(
+  sql: NeonQueryFunction<false, false>,
+  context: { schoolId?: string; userEmail?: string; platformAdmin?: boolean },
+  query: (tx: NeonQueryFunctionInTransaction<false, false>) => NeonQueryInTransaction[],
+) {
+  return sql
+    .transaction(
+      (tx) => [
+        tx`set local role klasora_runtime`,
+        tx`
+          select
+            set_config('app.school_id', ${context.schoolId ?? ""}, true),
+            set_config('app.user_email', ${context.userEmail ?? ""}, true),
+            set_config('app.platform_admin', ${context.platformAdmin ? "true" : "false"}, true)
+        `,
+        ...query(tx),
+      ],
+      { isolationLevel: "RepeatableRead", readOnly: true },
+    )
+    .then((results) => results.slice(2));
+}

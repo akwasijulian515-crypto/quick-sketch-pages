@@ -1,6 +1,7 @@
 import { describe, it as test } from "node:test";
 import assert from "node:assert/strict";
 import { neonConfig } from "@neondatabase/serverless";
+import { strFromU8, unzipSync } from "fflate";
 import { handleApiRequest } from "../server/api";
 import { retiredBillingPaths, retiredBillingResponse } from "./billing-retirement";
 
@@ -52,6 +53,24 @@ async function withFixtureDatabase(
         school_id: "00000000-0000-4000-8000-000000000002",
         role, subdomain: "fixture-school", school_name: "Fictional School", primary_color: "#1f5c3b", school_status: "active",
       });
+      if (query.includes("information_schema.columns"))
+        return {
+          fields: [{ name: "table_name", dataTypeID: 25 }],
+          rows: [["payments"], ["students"]],
+        };
+      if (query.includes('public."students"'))
+        return {
+          fields: [{ name: "record", dataTypeID: 3802 }],
+          rows: [
+            [
+              JSON.stringify({
+                id: "00000000-0000-4000-8000-000000000007",
+                school_id: "00000000-0000-4000-8000-000000000002",
+                first_name: "Fictional",
+              }),
+            ],
+          ],
+        };
       if (query.includes("from term_bill_snapshots")) return { fields: [], rows: [] };
       if (query.includes("from live_bill_totals bill") && query.includes("group by bill.term_id")) return result({
         term_id: "00000000-0000-4000-8000-000000000003",
@@ -101,6 +120,7 @@ async function withFixtureDatabase(
         setup_issue_count: "0",
         issue_summary: "",
       });
+      if (query.includes("to_jsonb(")) return { fields: [], rows: [] };
       assert.match(query, /set local role|set_config/);
       return { fields: [], rows: [] };
     };
@@ -132,12 +152,84 @@ describe("billing retirement API authorization and preservation", () => {
       });
     }
   }
+
   test("a teacher cannot bypass retirement authorization", async () => {
     await withFixtureDatabase("teacher", async () => {
       const response = await handleApiRequest(new Request("http://localhost/api/school/term-billing/generate?tenant=fixture-school", {
         method: "POST", headers: { authorization: "Bearer fixture-session" },
       }), fixtureEnv);
       assert.equal(response.status, 403);
+    });
+  });
+
+  describe("school data archive", () => {
+    test("school admins can download a ZIP scoped to the current tenant", async () => {
+      await withFixtureDatabase("school_admin", async (queries) => {
+        const response = await handleApiRequest(
+          new Request("http://localhost/api/school/data-archive?tenant=fixture-school", {
+            headers: { authorization: "Bearer fixture-session" },
+          }),
+          fixtureEnv,
+        );
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get("content-type"), "application/zip");
+        assert.match(response.headers.get("content-disposition") ?? "", /school-data-fixture-school/);
+        assert.equal(response.headers.get("cache-control"), "no-store");
+
+        const archive = unzipSync(new Uint8Array(await response.arrayBuffer()));
+        const manifestFile = archive["manifest.json"];
+        assert.ok(manifestFile);
+        const manifest = JSON.parse(strFromU8(manifestFile)) as {
+          format: string;
+          school: { subdomain: string };
+          table_counts: Record<string, number>;
+        };
+        assert.equal(manifest.format, "klasora-school-archive");
+        assert.equal(manifest.school.subdomain, "fixture-school");
+        assert.ok("students" in manifest.table_counts);
+        assert.ok(archive["data/students.json"]);
+        assert.deepEqual(JSON.parse(strFromU8(archive["data/students.json"]!)), [
+          {
+            id: "00000000-0000-4000-8000-000000000007",
+            school_id: "00000000-0000-4000-8000-000000000002",
+            first_name: "Fictional",
+          },
+        ]);
+        assert.ok(
+          queries.some(
+            (query) =>
+              query.includes("archive_row.school_id = $1::uuid") &&
+              query.includes('public."students"'),
+          ),
+        );
+        assert.ok(queries.some((query) => query.includes("set local role klasora_runtime")));
+      });
+    });
+
+    test("non-admin roles cannot download a complete school archive", async () => {
+      await withFixtureDatabase("finance", async (queries) => {
+        const response = await handleApiRequest(
+          new Request("http://localhost/api/school/data-archive?tenant=fixture-school", {
+            headers: { authorization: "Bearer fixture-session" },
+          }),
+          fixtureEnv,
+        );
+        assert.equal(response.status, 403);
+        assert.ok(!queries.some((query) => query.includes("information_schema.columns")));
+      });
+    });
+
+    test("school admins cannot export another tenant's data", async () => {
+      await withFixtureDatabase("school_admin", async (queries) => {
+        const response = await handleApiRequest(
+          new Request("http://localhost/api/school/data-archive?tenant=another-school", {
+            headers: { authorization: "Bearer fixture-session" },
+          }),
+          fixtureEnv,
+        );
+        assert.equal(response.status, 403);
+        assert.ok(!queries.some((query) => query.includes("information_schema.columns")));
+      });
     });
   });
   test("another tenant cannot access the historical archive", async () => {
@@ -237,7 +329,11 @@ describe("billing retirement API authorization and preservation", () => {
   });
   test("unauthenticated requests cannot read archive or use legacy generation", async () => {
     await withFixtureDatabase("finance", async (queries) => {
-      for (const path of ["/api/school/term-billing/archive", ...retiredBillingPaths]) {
+      for (const path of [
+        "/api/school/term-billing/archive",
+        "/api/school/data-archive",
+        ...retiredBillingPaths,
+      ]) {
         const response = await handleApiRequest(new Request(`http://localhost${path}`, { method: path.endsWith("archive") ? "GET" : "POST" }), fixtureEnv);
         assert.equal(response.status, 401);
       }
