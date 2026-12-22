@@ -4,7 +4,7 @@
 - [x] Connect a role-protected, read-only live-balance view, clearly separated from preserved historical snapshots (requires migration 0031 to be applied).
 - [ ] Connect generation/recalculation previews, payment desk, live statements, parent bills, and printable downloads.
 - [x] Add a Super Admin all-school reconciliation preview and single atomic approval, leaving blocked accounts unchanged.
-- [ ] Apply migration 0032 to calculate opening adjustments from verified payments only, then reconcile eligible accounts through the reviewed Super Admin flow and verify balances, reversals, concurrency, tenant isolation, and mobile/desktop screens.
+- [ ] Apply migrations 0032 and 0033, then reconcile eligible accounts through the reviewed Super Admin flow and verify balances, reversals, concurrency, tenant isolation, and mobile/desktop screens.
 
 - [x] Safely retire legacy term/admission bill generation, preserve historical records, and remove frozen bill attachments from reports.
 - [x] Verify retirement guards (22 passing tests), historical archive presentation (390/768/1280px fixture checks), and unchanged financial-record counts.
