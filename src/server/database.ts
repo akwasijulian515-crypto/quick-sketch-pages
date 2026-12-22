@@ -54,7 +54,22 @@ export function resolveRuntimeEnv(env: RuntimeEnv): RuntimeEnv {
 
 export function database(env: RuntimeEnv) {
   if (!env.DATABASE_URL) throw new Error("DATABASE_URL is not configured");
-  return neon(env.DATABASE_URL);
+  return neon(pooledNeonDatabaseUrl(env.DATABASE_URL));
+}
+
+export function pooledNeonDatabaseUrl(databaseUrl: string) {
+  const url = new URL(databaseUrl);
+  const hostname = url.hostname;
+  const endpoint = hostname.split(".")[0];
+  if (
+    hostname.endsWith(".neon.tech") &&
+    endpoint?.startsWith("ep-") &&
+    !endpoint.endsWith("-pooler")
+  ) {
+    url.hostname = hostname.replace(".", "-pooler.");
+    return url.toString();
+  }
+  return databaseUrl;
 }
 
 export function withDatabaseContext(
