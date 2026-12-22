@@ -1633,6 +1633,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
     "/api/school/attendance": { GET: ["school_admin", "teacher"], POST: ["teacher"] },
     "/api/school/fees": { GET: ["school_admin", "finance"], POST: ["school_admin"] },
     "/api/school/term-billing/archive": { GET: ["school_admin", "finance"] },
+    "/api/school/term-billing/live": { GET: ["school_admin", "finance"] },
     "/api/school/term-billing/preview": { POST: ["school_admin", "finance"] },
     "/api/school/term-billing/generate": { POST: ["school_admin", "finance"] },
     "/api/school/admission-fees/preview": { POST: ["school_admin", "finance"] },
@@ -1818,6 +1819,27 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
         `,
       );
       return json({ bills: rows, status: "legacy_read_only", limit: 100 });
+    }
+
+    if (url.pathname === "/api/school/term-billing/live" && request.method === "GET") {
+      const rows = await withDatabaseContext(
+        sql,
+        { schoolId: school.schoolId },
+        (tx) => tx`
+          select bill.id, bill.bill_number,
+                 student.first_name || ' ' || student.last_name as student_name,
+                 student.admission_number, bill.class_name, bill.term_name,
+                 bill.academic_year_name, bill.tuition, bill.credit,
+                 bill.arrears, bill.total_due, bill.amount_paid, bill.balance
+          from live_bill_totals bill
+          join students student on student.id = bill.student_id
+            and student.school_id = bill.school_id
+          where bill.school_id = ${school.schoolId}::uuid
+          order by bill.starts_on desc, bill.created_at desc, bill.id
+          limit 100
+        `,
+      );
+      return json({ bills: rows, status: "live", limit: 100 });
     }
 
     if (url.pathname === "/api/school/workflow-settings") {
