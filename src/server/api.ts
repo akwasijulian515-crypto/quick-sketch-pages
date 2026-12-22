@@ -1797,6 +1797,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
     "/api/school/fees": { GET: ["school_admin", "finance"], POST: ["school_admin"] },
     "/api/school/term-billing/archive": { GET: ["school_admin", "finance"] },
     "/api/school/term-billing/live": { GET: ["school_admin", "finance"] },
+    "/api/school/term-billing/live-generate": { POST: ["school_admin", "finance"] },
     "/api/school/term-billing/preview": { POST: ["school_admin", "finance"] },
     "/api/school/term-billing/generate": { POST: ["school_admin", "finance"] },
     "/api/school/admission-fees/preview": { POST: ["school_admin", "finance"] },
@@ -1985,24 +1986,254 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
     }
 
     if (url.pathname === "/api/school/term-billing/live" && request.method === "GET") {
+      const requestedTermId = url.searchParams.get("term_id");
+      const includeAll = url.searchParams.get("all") === "true";
+      if (requestedTermId !== null && !uuidOrNull(requestedTermId)) {
+        return badRequest("Invalid term ID");
+      }
+      if (includeAll && !requestedTermId) {
+        return badRequest("Choose a term for bulk bill printing");
+      }
+      const terms = await withDatabaseContext(
+        sql,
+        { schoolId: school.schoolId },
+        (tx) => tx`
+          select bill.term_id, bill.term_name, bill.academic_year_name,
+                 min(bill.starts_on) as starts_on, count(*)::int as bill_count,
+                 source.attendance_register_closed_at,
+                 next_term.id as next_term_id, next_term.name as next_term_name,
+                 next_year.name as next_academic_year_name
+          from live_bill_totals bill
+          join terms source on source.id = bill.term_id and source.school_id = bill.school_id
+          left join lateral (
+            select term.id, term.name, term.academic_year_id
+            from terms term
+            where term.school_id = source.school_id and term.starts_on > source.starts_on
+            order by term.starts_on
+            limit 1
+          ) next_term on true
+          left join academic_years next_year on next_year.id = next_term.academic_year_id
+            and next_year.school_id = bill.school_id
+          where bill.school_id = ${school.schoolId}::uuid
+          group by bill.term_id, bill.term_name, bill.academic_year_name,
+                   source.attendance_register_closed_at, next_term.id, next_term.name,
+                   next_year.name
+          order by min(bill.starts_on) desc, bill.term_name
+        `,
+      );
       const rows = await withDatabaseContext(
         sql,
         { schoolId: school.schoolId },
         (tx) => tx`
-          select bill.id, bill.bill_number,
+          select bill.id, bill.term_id, bill.starts_on, bill.due_on,
+                 bill.bill_number, school.name as school_name,
                  student.first_name || ' ' || student.last_name as student_name,
                  student.admission_number, bill.class_name, bill.term_name,
                  bill.academic_year_name, bill.tuition, bill.credit,
-                 bill.arrears, bill.total_due, bill.amount_paid, bill.balance
+                 bill.arrears, bill.total_due, bill.amount_paid, bill.balance,
+                 coalesce(items.line_items, '[]'::jsonb) as items
           from live_bill_totals bill
           join students student on student.id = bill.student_id
             and student.school_id = bill.school_id
+          join schools school on school.id = bill.school_id
+          left join lateral (
+            select jsonb_agg(
+              jsonb_build_object('description', item.description, 'amount', item.amount)
+              order by item.description, item.id
+            ) as line_items
+            from live_bill_items item
+            where item.school_id = bill.school_id and item.bill_id = bill.id
+          ) items on true
           where bill.school_id = ${school.schoolId}::uuid
+            and (${requestedTermId}::uuid is null or bill.term_id = ${requestedTermId}::uuid)
           order by bill.starts_on desc, bill.created_at desc, bill.id
-          limit 100
+          limit ${includeAll ? 2147483647 : 100}
         `,
       );
-      return json({ bills: rows, status: "live", limit: 100 });
+      return json({
+        bills: rows,
+        terms,
+        status: "live",
+        limit: includeAll ? null : 100,
+      });
+    }
+
+    if (url.pathname === "/api/school/term-billing/live-generate" && request.method === "POST") {
+      const payload: unknown = await request.json().catch(() => null);
+      if (!payload || typeof payload !== "object") {
+        return badRequest("Choose a source term");
+      }
+      const sourceTermId = (payload as Record<string, unknown>)["source_term_id"];
+      if (typeof sourceTermId !== "string" || !uuidOrNull(sourceTermId)) {
+        return badRequest("Choose a valid source term");
+      }
+
+      const periods = await withDatabaseContext(
+        sql,
+        { schoolId: school.schoolId },
+        (tx) => tx`
+          select source.id as source_term_id, source.name as source_term_name,
+                 source.academic_year_id as source_academic_year_id,
+                 source.attendance_register_closed_at,
+                 target.id as target_term_id, target.name as target_term_name,
+                 target.academic_year_id as target_academic_year_id,
+                 target.is_closed as target_is_closed, target_year.name as target_academic_year_name
+          from terms source
+          left join lateral (
+            select term.id, term.name, term.academic_year_id, term.is_closed
+            from terms term
+            where term.school_id = source.school_id and term.starts_on > source.starts_on
+            order by term.starts_on
+            limit 1
+          ) target on true
+          left join academic_years target_year on target_year.id = target.academic_year_id
+            and target_year.school_id = source.school_id
+          where source.school_id = ${school.schoolId}::uuid
+            and source.id = ${sourceTermId}::uuid
+        `,
+      );
+      const period = periods[0];
+      if (!period) return json({ error: "Source term not found" }, 404);
+      if (!period["attendance_register_closed_at"]) {
+        return json({ error: "Close this term's attendance register before generating the next term's bills" }, 409);
+      }
+      if (!period["target_term_id"]) {
+        return json({ error: "There is no later term to generate bills for" }, 409);
+      }
+      if (period["target_is_closed"] === true) {
+        return json({ error: "The next term is already closed" }, 409);
+      }
+      const sourceTermNumber = String(period["source_term_name"]).match(/[123]/)?.[0];
+      const targetTermNumber = String(period["target_term_name"]).match(/[123]/)?.[0];
+      const sameAcademicYear =
+        period["source_academic_year_id"] === period["target_academic_year_id"];
+      const validNextTerm = sameAcademicYear
+        ? Number(targetTermNumber) === Number(sourceTermNumber) + 1
+        : sourceTermNumber === "3" && targetTermNumber === "1";
+      if (!validNextTerm) {
+        return json({ error: "Set up the next term in the correct academic-year sequence first" }, 409);
+      }
+
+      const initializationRows = await withDatabaseContext(
+        sql,
+        { schoolId: school.schoolId },
+        (tx) => tx`
+          with source as (
+            select academic_year_id from terms
+            where school_id = ${school.schoolId}::uuid and id = ${sourceTermId}::uuid
+          ), roster as (
+            select student.id as student_id
+            from students student
+            cross join source
+            where student.school_id = ${school.schoolId}::uuid and student.active
+              and exists (
+                select 1
+                from class_enrollments enrollment
+                join classes class on class.id = enrollment.class_id
+                  and class.school_id = enrollment.school_id
+                where enrollment.school_id = student.school_id
+                  and enrollment.student_id = student.id
+                  and class.academic_year_id = source.academic_year_id
+              )
+          ), missing as materialized (
+            select roster.student_id, live_reconciliation(
+              ${school.schoolId}::uuid, roster.student_id
+            ) as data
+            from roster
+            where not exists (
+              select 1 from live_billing_accounts account
+              where account.school_id = ${school.schoolId}::uuid
+                and account.student_id = roster.student_id
+            )
+          ), issues as materialized (
+            select * from missing
+            where coalesce((data->>'unresolved')::int, 0) > 0
+              or coalesce((data->>'pending')::int, 0) > 0
+              or coalesce((data->>'currencies')::int, 0) > 0
+              or coalesce((data->>'opening_adjustment')::numeric, 0) <> 0
+          ), initialized as materialized (
+            select live_reconcile(
+              ${school.schoolId}::uuid, missing.student_id, ${school.userId}::uuid,
+              missing.data->>'fingerprint', 'Initialize new learner billing account', false
+            ) as result
+            from missing
+            where not exists (select 1 from issues)
+          )
+          select (select count(*)::int from initialized) as initialized_count,
+                 (select count(*)::int from issues) as setup_issue_count
+        `,
+      );
+      if (Number(initializationRows[0]?.["setup_issue_count"] ?? 0) > 0) {
+        return json({
+          error: "Some learner accounts have existing records that need reconciliation before billing",
+        }, 409);
+      }
+
+      const rows = await withDatabaseContext(
+        sql,
+        { schoolId: school.schoolId },
+        (tx) => tx`
+          with roster as (
+            select student.id as student_id
+            from students student
+            where student.school_id = ${school.schoolId}::uuid and student.active
+          ), plans as materialized (
+            select roster.student_id, preview.blocker, preview.fingerprint
+            from roster
+            cross join lateral live_generation_preview(
+              ${school.schoolId}::uuid, ${sourceTermId}::uuid, ${period["target_term_id"]}::uuid,
+              null, roster.student_id, false
+            ) preview
+          ), generated as materialized (
+            select plan.student_id,
+                   live_generate(
+                     ${school.schoolId}::uuid, ${sourceTermId}::uuid,
+                     ${period["target_term_id"]}::uuid, plan.student_id,
+                     plan.fingerprint, ${school.userId}::uuid, false
+                   ) as bill_id
+            from plans plan
+            where plan.blocker is null
+              and not exists (
+                select 1 from plans unresolved
+                where unresolved.blocker is not null
+                  and unresolved.blocker <> 'Bill already exists'
+              )
+          )
+          select (select count(*)::int from generated) as generated_count,
+                 (select count(*)::int from plans where blocker = 'Bill already exists') as existing_count,
+                 (select count(*)::int from plans
+                   where blocker is not null and blocker <> 'Bill already exists') as setup_issue_count,
+                 coalesce((
+                   select string_agg(issue.blocker || ' (' || issue.count || ')', ', ')
+                   from (
+                     select blocker, count(*)::int as count
+                     from plans
+                     where blocker is not null and blocker <> 'Bill already exists'
+                     group by blocker
+                   ) issue
+                 ), '') as issue_summary
+        `,
+      );
+      const result = rows[0];
+      if (!result) throw new Error("Term bill generation did not return a result");
+      if (Number(result["setup_issue_count"] ?? 0) > 0) {
+        return json({
+          error: `No bills were generated. ${result["issue_summary"] ?? "Billing setup needs attention"}`,
+        }, 409);
+      }
+      return json({
+        source_term: {
+          id: period["source_term_id"],
+          name: period["source_term_name"],
+        },
+        target_term: {
+          id: period["target_term_id"],
+          name: period["target_term_name"],
+          academic_year_name: period["target_academic_year_name"],
+        },
+        generated_count: Number(result["generated_count"] ?? 0),
+        already_generated_count: Number(result["existing_count"] ?? 0),
+      });
     }
 
     if (url.pathname === "/api/school/workflow-settings") {

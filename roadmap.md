@@ -2,12 +2,14 @@
 
 - [ ] Implement live term bills, copied fee items, stable payment allocations, audited corrections, and reconciliation gates without deleting financial history.
 - [x] Connect a role-protected, read-only live-balance view, clearly separated from preserved historical snapshots (requires migration 0031 to be applied).
-- [ ] Connect generation/recalculation previews, payment desk, live statements, parent bills, and printable downloads.
+- [ ] Connect generation/recalculation previews, payment desk, live statements, and parent bills.
+- [x] Hide historical bill snapshots from the term-billing workspace and add individual/bulk live-term PDF printing.
+- [x] Generate the full closed-term cohort in one atomic next-term batch without duplicating existing bills.
 - [x] Add a Super Admin all-school reconciliation preview and single atomic approval, leaving blocked accounts unchanged.
 - [ ] Apply migrations 0032 and 0033, then reconcile eligible accounts through the reviewed Super Admin flow and verify balances, reversals, concurrency, tenant isolation, and mobile/desktop screens.
 
 - [x] Safely retire legacy term/admission bill generation, preserve historical records, and remove frozen bill attachments from reports.
-- [x] Verify retirement guards (22 passing tests), historical archive presentation (390/768/1280px fixture checks), and unchanged financial-record counts.
+- [x] Verify retirement guards (27 passing tests), historical archive presentation (390/768/1280px fixture checks), and unchanged financial-record counts.
 
 - [ ] Reorganise Payments into Record, Validation, Receipts, and Fee Rules; verify mobile and desktop flows without changing payment behaviour.
 

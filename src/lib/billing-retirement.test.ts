@@ -29,7 +29,11 @@ describe("safe legacy billing retirement", () => {
 });
 
 // All database traffic is intercepted in-process. No real account or row is used.
-async function withFixtureDatabase(role: string, run: (queries: string[]) => Promise<void>) {
+async function withFixtureDatabase(
+  role: string,
+  run: (queries: string[]) => Promise<void>,
+  options: { attendanceRegisterClosed?: boolean } = {},
+) {
   const previous = neonConfig.fetchFunction;
   const queries: string[] = [];
   const result = (row: Record<string, string | boolean>) => ({
@@ -49,6 +53,54 @@ async function withFixtureDatabase(role: string, run: (queries: string[]) => Pro
         role, subdomain: "fixture-school", school_name: "Fictional School", primary_color: "#1f5c3b", school_status: "active",
       });
       if (query.includes("from term_bill_snapshots")) return { fields: [], rows: [] };
+      if (query.includes("from live_bill_totals bill") && query.includes("group by bill.term_id")) return result({
+        term_id: "00000000-0000-4000-8000-000000000003",
+        term_name: "Term 2",
+        academic_year_name: "2026/2027",
+        starts_on: "2027-01-01",
+        bill_count: "1",
+      });
+      if (query.includes("from live_bill_totals bill")) return result({
+        id: "00000000-0000-4000-8000-000000000004",
+        term_id: "00000000-0000-4000-8000-000000000003",
+        starts_on: "2027-01-01",
+        due_on: "2027-01-15",
+        bill_number: "LB-FIXTURE-1",
+        school_name: "Fictional School",
+        student_name: "Fictional Learner",
+        admission_number: "FIX-1",
+        class_name: "Class 1",
+        term_name: "Term 2",
+        academic_year_name: "2026/2027",
+        tuition: "100.00",
+        credit: "0.00",
+        arrears: "50.00",
+        total_due: "150.00",
+        amount_paid: "25.00",
+        balance: "125.00",
+        items: "[]",
+      });
+      if (query.includes("from terms source")) return result({
+        source_term_id: "00000000-0000-4000-8000-000000000003",
+        source_term_name: "Term 2",
+        source_academic_year_id: "00000000-0000-4000-8000-000000000005",
+        attendance_register_closed_at: options.attendanceRegisterClosed === false ? "" : "2027-01-01T00:00:00.000Z",
+        target_term_id: "00000000-0000-4000-8000-000000000006",
+        target_term_name: "Term 3",
+        target_academic_year_id: "00000000-0000-4000-8000-000000000005",
+        target_is_closed: false,
+        target_academic_year_name: "2026/2027",
+      });
+      if (query.includes("live_reconciliation(") && query.includes("live_reconcile(")) return result({
+        initialized_count: "0",
+        setup_issue_count: "0",
+      });
+      if (query.includes("live_generation_preview(") && query.includes("live_generate(")) return result({
+        generated_count: "1",
+        existing_count: "0",
+        setup_issue_count: "0",
+        issue_summary: "",
+      });
       assert.match(query, /set local role|set_config/);
       return { fields: [], rows: [] };
     };
@@ -107,6 +159,80 @@ describe("billing retirement API authorization and preservation", () => {
       assert.ok(queries.some((query) => query.includes("set local role klasora_runtime")));
       assert.ok(queries.some((query) => query.includes("app.school_id")));
       assert.ok(queries.some((query) => query.includes("snapshot.school_id =") && query.includes("limit 100")));
+    });
+  });
+  test("live bill printing can load every bill for one validated term", async () => {
+    await withFixtureDatabase("finance", async (queries) => {
+      const response = await handleApiRequest(new Request(
+        "http://localhost/api/school/term-billing/live?tenant=fixture-school&term_id=00000000-0000-4000-8000-000000000003&all=true",
+        { headers: { authorization: "Bearer fixture-session" } },
+      ), fixtureEnv);
+      assert.equal(response.status, 200);
+      const payload = await response.json() as { bills: { bill_number: string }[]; terms: { bill_count: string }[]; limit: number | null };
+      assert.equal(payload.bills[0]?.bill_number, "LB-FIXTURE-1");
+      assert.equal(payload.terms[0]?.bill_count, "1");
+      assert.equal(payload.limit, null);
+      assert.ok(queries.some((query) => query.includes("bill.term_id =") && query.includes("limit")));
+      assert.ok(queries.some((query) => query.includes("from live_bill_items item")));
+    });
+  });
+  test("bulk live bill requests require a valid term ID", async () => {
+    await withFixtureDatabase("finance", async (queries) => {
+      const response = await handleApiRequest(new Request(
+        "http://localhost/api/school/term-billing/live?tenant=fixture-school&term_id=invalid&all=true",
+        { headers: { authorization: "Bearer fixture-session" } },
+      ), fixtureEnv);
+      assert.equal(response.status, 400);
+      assert.ok(!queries.some((query) => query.includes("from live_bill_totals bill")));
+    });
+  });
+  test("closed source register generates all next-term bills in one batch", async () => {
+    await withFixtureDatabase("finance", async (queries) => {
+      const response = await handleApiRequest(new Request(
+        "http://localhost/api/school/term-billing/live-generate?tenant=fixture-school",
+        {
+          method: "POST",
+          headers: { authorization: "Bearer fixture-session", "content-type": "application/json" },
+          body: JSON.stringify({ source_term_id: "00000000-0000-4000-8000-000000000003" }),
+        },
+      ), fixtureEnv);
+      assert.equal(response.status, 200);
+      const payload = await response.json() as { target_term: { name: string }; generated_count: number; already_generated_count: number };
+      assert.equal(payload.target_term.name, "Term 3");
+      assert.equal(payload.generated_count, 1);
+      assert.equal(payload.already_generated_count, 0);
+      const generationQuery = queries.find((query) => query.includes("live_generation_preview(") && query.includes("live_generate("));
+      assert.ok(generationQuery);
+      assert.match(generationQuery, /not exists/i);
+      assert.ok(queries.some((query) => query.includes("live_reconciliation(") && query.includes("live_reconcile(")));
+    });
+  });
+  test("next-term generation waits for the source attendance register to close", async () => {
+    await withFixtureDatabase("finance", async (queries) => {
+      const response = await handleApiRequest(new Request(
+        "http://localhost/api/school/term-billing/live-generate?tenant=fixture-school",
+        {
+          method: "POST",
+          headers: { authorization: "Bearer fixture-session", "content-type": "application/json" },
+          body: JSON.stringify({ source_term_id: "00000000-0000-4000-8000-000000000003" }),
+        },
+      ), fixtureEnv);
+      assert.equal(response.status, 409);
+      assert.ok(!queries.some((query) => query.includes("live_generate(")));
+    }, { attendanceRegisterClosed: false });
+  });
+  test("teachers cannot generate live term bills", async () => {
+    await withFixtureDatabase("teacher", async (queries) => {
+      const response = await handleApiRequest(new Request(
+        "http://localhost/api/school/term-billing/live-generate?tenant=fixture-school",
+        {
+          method: "POST",
+          headers: { authorization: "Bearer fixture-session", "content-type": "application/json" },
+          body: JSON.stringify({ source_term_id: "00000000-0000-4000-8000-000000000003" }),
+        },
+      ), fixtureEnv);
+      assert.equal(response.status, 403);
+      assert.ok(!queries.some((query) => query.includes("live_generate(")));
     });
   });
   test("unauthenticated requests cannot read archive or use legacy generation", async () => {
