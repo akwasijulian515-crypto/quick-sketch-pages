@@ -259,87 +259,8 @@ function AcademicSetupPage() {
             {notice}
           </p>
         )}
-        <div className="mt-6 grid gap-4 lg:grid-cols-2">
-          <form
-            onSubmit={(event) => void createYear(event)}
-            className="glass-panel space-y-3 rounded-lg p-5"
-          >
-            <h2 className="font-display text-lg font-bold">Add academic year</h2>
-            <Field label="Name">
-              <input
-                name="year_name"
-                required
-                minLength={2}
-                maxLength={80}
-                placeholder="2026/2027"
-              />
-            </Field>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Starts">
-                <input name="year_start" required type="date" />
-              </Field>
-              <Field label="Ends">
-                <input name="year_end" required type="date" />
-              </Field>
-            </div>
-            <label className="flex items-center gap-2 text-sm">
-              <input name="is_current" type="checkbox" />
-              Set as current year
-            </label>
-            <Button type="submit" disabled={saving}>
-              {saving ? "Saving..." : "Save academic year"}
-            </Button>
-          </form>
-          <form
-            onSubmit={(event) => void createTerm(event)}
-            className="glass-panel space-y-3 rounded-lg p-5"
-          >
-            <h2 className="font-display text-lg font-bold">Add term</h2>
-            <Field label="Academic year">
-              <select
-                value={selectedYear?.id ?? ""}
-                onChange={(event) => setSelectedYearId(event.target.value)}
-                required
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-              >
-                {years.map((year) => (
-                  <option key={year.id} value={year.id}>
-                    {year.name}
-                    {year.is_current ? " (Current)" : ""}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Term name">
-              <input
-                name="term_name"
-                required
-                minLength={2}
-                maxLength={80}
-                value={nextTermName}
-                readOnly
-                placeholder="Term 1"
-              />
-            </Field>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Starts">
-                <input name="term_start" required type="date" />
-              </Field>
-              <Field label="Ends">
-                <input name="term_end" required type="date" />
-              </Field>
-            </div>
-            <Button
-              type="submit"
-              disabled={saving || !selectedYear || selectedYear.terms.length >= 3}
-            >
-              {saving
-                ? "Saving..."
-                : selectedYear?.terms.length === 3
-                  ? "Three terms configured"
-                  : "Save term"}
-            </Button>
-          </form>
+        <div className="mt-6 rounded-lg border border-border bg-muted/20 p-4 text-sm text-muted-foreground">
+          Academic years and term structure are managed by the Super Admin. School Admins can edit only open term dates.
         </div>
         <section className="glass-panel mt-4 rounded-lg p-5">
           <h2 className="font-display text-lg font-bold">School academic periods</h2>

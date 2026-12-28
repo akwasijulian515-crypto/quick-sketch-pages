@@ -6709,6 +6709,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
 
     if (url.pathname === "/api/school/academic-periods") {
       if (request.method === "POST") {
+        return json({ error: "Only the Super Admin can create or remove academic years and terms." }, 403);
         const payload: unknown = await request.json().catch(() => null);
         if (!payload || typeof payload !== "object")
           return badRequest("A JSON request body is required");
@@ -6962,6 +6963,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
     }
 
     if (url.pathname === "/api/school/terms" && request.method === "POST") {
+      return json({ error: "Only the Super Admin can create or remove academic terms." }, 403);
       const payload: unknown = await request.json().catch(() => null);
       if (!payload || typeof payload !== "object")
         return badRequest("A JSON request body is required");
@@ -8550,6 +8552,147 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
         ).length,
       })),
     });
+  }
+
+  if (url.pathname === "/api/platform/academic-calendar") {
+    if (!env.DATABASE_URL || (!env.PLATFORM_ADMIN_TOKEN && !hasAuthConfig(env)))
+      return json({ error: "Platform API is not configured" }, 503);
+    if (!(await isPlatformAdmin(request, env))) return json({ error: "Unauthorized" }, 401);
+
+    const sql = database(env);
+    if (request.method === "GET") {
+      const rows = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
+        select s.id as school_id, s.name as school_name, s.subdomain,
+               ay.id as year_id, ay.name as year_name, ay.starts_on as year_starts_on,
+               ay.ends_on as year_ends_on, ay.is_current,
+               t.id as term_id, t.name as term_name, t.starts_on as term_starts_on,
+               t.ends_on as term_ends_on, t.is_active
+        from schools s
+        left join academic_years ay on ay.school_id=s.id
+        left join terms t on t.academic_year_id=ay.id and t.school_id=s.id
+        order by s.name, ay.starts_on desc, t.starts_on
+      `);
+      const schools = new Map<string, { id: string; name: string; subdomain: string; years: any[] }>();
+      for (const row of rows) {
+        const schoolId = String(row["school_id"]);
+        if (!schools.has(schoolId)) {
+          schools.set(schoolId, { id: schoolId, name: String(row["school_name"]), subdomain: String(row["subdomain"]), years: [] });
+        }
+        const school = schools.get(schoolId)!;
+        if (row["year_id"] == null) continue;
+        let year = school.years.find((item) => item.id === String(row["year_id"]));
+        if (!year) {
+          year = { id: String(row["year_id"]), name: String(row["year_name"]), starts_on: String(row["year_starts_on"]), ends_on: String(row["year_ends_on"]), is_current: row["is_current"] === true, terms: [] };
+          school.years.push(year);
+        }
+        if (row["term_id"] != null) {
+          year.terms.push({ id: String(row["term_id"]), name: String(row["term_name"]), starts_on: String(row["term_starts_on"]), ends_on: String(row["term_ends_on"]), is_active: row["is_active"] === true });
+        }
+      }
+      return json({ schools: [...schools.values()] });
+    }
+
+    if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+    const payload: unknown = await request.json().catch(() => null);
+    if (!payload || typeof payload !== "object") return badRequest("A JSON request body is required");
+    const body = payload as Record<string, unknown>;
+    const action = typeof body["action"] === "string" ? body["action"] : "";
+
+    if (action === "set_active_year") {
+      const yearId = typeof body["year_id"] === "string" ? body["year_id"] : "";
+      if (!uuidOrNull(yearId)) return badRequest("Choose a valid academic year");
+      const year = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
+        select id, school_id from academic_years where id=${yearId}::uuid
+      `);
+      if (!year[0]) return json({ error: "Academic year not found" }, 404);
+      await withDatabaseContext(sql, { schoolId: String(year[0]["school_id"]), platformAdmin: true }, (tx) => tx`
+        update academic_years set is_current=false where school_id=${String(year[0]["school_id"])}::uuid;
+        update academic_years set is_current=true where school_id=${String(year[0]["school_id"])}::uuid and id=${yearId}::uuid;
+      `);
+      return json({ updated: true });
+    }
+
+    if (action === "set_active_term") {
+      const termId = typeof body["term_id"] === "string" ? body["term_id"] : "";
+      if (!uuidOrNull(termId)) return badRequest("Choose a valid term");
+      const term = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
+        select id, school_id from terms where id=${termId}::uuid
+      `);
+      if (!term[0]) return json({ error: "Term not found" }, 404);
+      await withDatabaseContext(sql, { schoolId: String(term[0]["school_id"]), platformAdmin: true }, (tx) => tx`
+        update terms set is_active=false where school_id=${String(term[0]["school_id"])}::uuid;
+        update terms set is_active=true where school_id=${String(term[0]["school_id"])}::uuid and id=${termId}::uuid;
+      `);
+      return json({ updated: true });
+    }
+
+    if (action === "delete_year") {
+      const yearId = typeof body["year_id"] === "string" ? body["year_id"] : "";
+      if (!uuidOrNull(yearId)) return badRequest("Choose a valid academic year");
+      await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
+        delete from academic_years where id=${yearId}::uuid
+      `);
+      return json({ deleted: true });
+    }
+
+    if (action === "delete_term") {
+      const termId = typeof body["term_id"] === "string" ? body["term_id"] : "";
+      if (!uuidOrNull(termId)) return badRequest("Choose a valid term");
+      await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
+        delete from terms where id=${termId}::uuid
+      `);
+      return json({ deleted: true });
+    }
+
+    if (action !== "create_year") return badRequest("Choose a valid calendar action");
+    const schoolScope = typeof body["school_id"] === "string" ? body["school_id"] : "all";
+    const name = typeof body["name"] === "string" ? body["name"].trim() : "";
+    const startsOn = typeof body["starts_on"] === "string" ? body["starts_on"] : "";
+    const endsOn = typeof body["ends_on"] === "string" ? body["ends_on"] : "";
+    const isCurrent = body["is_current"] === true;
+    const terms = Array.isArray(body["terms"]) ? body["terms"] : [];
+    if (name.length < 2 || !validIsoDate(startsOn) || !validIsoDate(endsOn) || startsOn >= endsOn)
+      return badRequest("Enter valid academic year name and dates");
+
+    let targetSchools: Array<{ id: string }>;
+    if (schoolScope === "all") {
+      const rows = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`select id from schools order by name`);
+      targetSchools = rows.map((row) => ({ id: String(row["id"]) }));
+    } else {
+      if (!uuidOrNull(schoolScope)) return badRequest("Choose a valid school");
+      targetSchools = [{ id: schoolScope }];
+    }
+
+    for (const school of targetSchools) {
+      await withDatabaseContext(sql, { schoolId: school.id, platformAdmin: true }, (tx) => tx`
+        update academic_years set is_current=false where school_id=${school.id}::uuid and ${isCurrent};
+        insert into academic_years(school_id,name,starts_on,ends_on,is_current)
+        values(${school.id}::uuid,${name},${startsOn}::date,${endsOn}::date,${isCurrent})
+        on conflict(school_id,name) do update set starts_on=excluded.starts_on,ends_on=excluded.ends_on,is_current=excluded.is_current
+        returning id
+      `);
+    }
+
+    for (const school of targetSchools) {
+      const year = await withDatabaseContext(sql, { schoolId: school.id, platformAdmin: true }, (tx) => tx`
+        select id from academic_years where school_id=${school.id}::uuid and name=${name} limit 1
+      `);
+      if (!year[0]) continue;
+      for (const rawTerm of terms) {
+        if (!rawTerm || typeof rawTerm !== "object") continue;
+        const term = rawTerm as Record<string, unknown>;
+        const termName = typeof term["name"] === "string" ? term["name"].trim() : "";
+        const termStarts = typeof term["starts_on"] === "string" ? term["starts_on"] : "";
+        const termEnds = typeof term["ends_on"] === "string" ? term["ends_on"] : "";
+        if (termName.length < 2 || !validIsoDate(termStarts) || !validIsoDate(termEnds) || termStarts >= termEnds) continue;
+        await withDatabaseContext(sql, { schoolId: school.id, platformAdmin: true }, (tx) => tx`
+          insert into terms(school_id,academic_year_id,name,starts_on,ends_on,is_active)
+          values(${school.id}::uuid,${String(year[0]["id"])}::uuid,${termName},${termStarts}::date,${termEnds}::date,${termName === "Term 1"})
+          on conflict(academic_year_id,name) do update set starts_on=excluded.starts_on,ends_on=excluded.ends_on,is_active=excluded.is_active
+        `);
+      }
+    }
+    return json({ created: true, schools: targetSchools.length }, 201);
   }
 
   const schoolStatusMatch = url.pathname.match(/^\/api\/platform\/schools\/([0-9a-f-]+)\/status$/i);

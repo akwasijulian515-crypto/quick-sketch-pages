@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Activity, Building2, Check, CheckCircle2, Clock3, Copy, Download, ExternalLink, Eye, Mail, Plus, Search, ShieldCheck, Trash2, UserPlus, X } from "lucide-react";
+import { Activity, Building2, CalendarDays, Check, CheckCircle2, Clock3, Copy, Download, ExternalLink, Eye, Mail, Plus, Search, ShieldCheck, Trash2, UserPlus, X } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -64,7 +64,7 @@ function downloadSchoolDirectoryCsv(schools: School[], rootDomain: string | null
 function SuperAdminPage() {
   const navigate = useNavigate();
   const session = usePlatformSession();
-  const [tab, setTab] = useState<"schools" | "onboarding" | "platform">("schools");
+  const [tab, setTab] = useState<"schools" | "onboarding" | "calendar" | "platform">("schools");
   const [schools, setSchools] = useState<School[]>([]);
   const [applications, setApplications] = useState<Application[]>([]);
   const [query, setQuery] = useState("");
@@ -137,7 +137,7 @@ function SuperAdminPage() {
     setSchools((current) => current.filter((item) => item.id !== school.id));
     setApplications((current) => current.filter((application) => application.subdomain !== school.subdomain));
   }
-  return <SchoolShell title="Super Admin" platform><div className="mx-auto max-w-6xl rise"><div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end"><div><div className="mb-3 grid size-10 place-items-center rounded-md bg-secondary text-secondary-foreground ring-1 ring-border"><ShieldCheck className="size-5" /></div><h1 className="font-display text-3xl font-bold">Klasora Platform</h1><p className="mt-2 max-w-2xl text-sm text-muted-foreground">Control school tenants, approve onboarding, and oversee platform health without entering a school&apos;s operational workspace.</p></div>{session.authenticated && <Button onClick={() => setCreating(true)}><Plus />Create school</Button>}</div><section className="mt-7 grid gap-3 sm:grid-cols-3"><Metric label="Active schools" value={String(schools.filter((school) => school.status === "Active").length)} note={`${schools.length} total tenant workspaces`} /><Metric label="Pending onboarding" value={String(pending.length)} note="Requires Super Admin approval" /><Metric label="Platform students" value={schools.reduce((total, school) => total + (school.students ?? 0), 0).toLocaleString()} note="Across active and trial schools" /></section><section className="glass-panel mt-4 overflow-hidden rounded-lg"><div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-4"><div className="flex rounded-md border border-input bg-background/70 p-1"><Tab active={tab === "schools"} set={() => setTab("schools")} label="School directory" /><Tab active={tab === "onboarding"} set={() => setTab("onboarding")} label={`Onboarding (${pending.length})`} /><Tab active={tab === "platform"} set={() => setTab("platform")} label="Platform health" /></div>{tab === "schools" && <div className="flex h-9 max-w-sm flex-1 items-center gap-2 rounded-md border border-input bg-background/70 px-3"><Search className="size-4 text-muted-foreground" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search schools or subdomains" className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground" /></div>}</div>  {tab === "schools" && <Directory schools={schools} query={query} setStatus={updateStatus} onDeleted={removeSchool} rootDomain={rootDomain} session={session} />}{tab === "onboarding" && <Onboarding applications={applications} approve={approve} openSignup={() => navigate({ to: "/signup" })} rootDomain={rootDomain} session={session} />}{tab === "platform" && <Health schools={schools} />}</section></div>{creating && <CreateDialog name={name} subdomain={subdomain} color={color} setName={(value) => { setName(value); setSubdomain(slugify(value)); }} setSubdomain={(value) => setSubdomain(slugify(value))} setColor={setColor} close={() => setCreating(false)} submit={createSchool} />}</SchoolShell>;
+  return <SchoolShell title="Super Admin" platform><div className="mx-auto max-w-6xl rise"><div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end"><div><div className="mb-3 grid size-10 place-items-center rounded-md bg-secondary text-secondary-foreground ring-1 ring-border"><ShieldCheck className="size-5" /></div><h1 className="font-display text-3xl font-bold">Klasora Platform</h1><p className="mt-2 max-w-2xl text-sm text-muted-foreground">Control school tenants, approve onboarding, and oversee platform health without entering a school&apos;s operational workspace.</p></div>{session.authenticated && <Button onClick={() => setCreating(true)}><Plus />Create school</Button>}</div><section className="mt-7 grid gap-3 sm:grid-cols-3"><Metric label="Active schools" value={String(schools.filter((school) => school.status === "Active").length)} note={`${schools.length} total tenant workspaces`} /><Metric label="Pending onboarding" value={String(pending.length)} note="Requires Super Admin approval" /><Metric label="Platform students" value={schools.reduce((total, school) => total + (school.students ?? 0), 0).toLocaleString()} note="Across active and trial schools" /></section><section className="glass-panel mt-4 overflow-hidden rounded-lg"><div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-4"><div className="flex rounded-md border border-input bg-background/70 p-1"><Tab active={tab === "schools"} set={() => setTab("schools")} label="School directory" /><Tab active={tab === "onboarding"} set={() => setTab("onboarding")} label={`Onboarding (${pending.length})`} /><Tab active={tab === "calendar"} set={() => setTab("calendar")} label="Academic calendar" /><Tab active={tab === "platform"} set={() => setTab("platform")} label="Platform health" /></div>{tab === "schools" && <div className="flex h-9 max-w-sm flex-1 items-center gap-2 rounded-md border border-input bg-background/70 px-3"><Search className="size-4 text-muted-foreground" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search schools or subdomains" className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground" /></div>}</div>  {tab === "schools" && <Directory schools={schools} query={query} setStatus={updateStatus} onDeleted={removeSchool} rootDomain={rootDomain} session={session} />}{tab === "onboarding" && <Onboarding applications={applications} approve={approve} openSignup={() => navigate({ to: "/signup" })} rootDomain={rootDomain} session={session} />}{tab === "calendar" && <AcademicCalendar />}{tab === "platform" && <Health schools={schools} />}</section></div>{creating && <CreateDialog name={name} subdomain={subdomain} color={color} setName={(value) => { setName(value); setSubdomain(slugify(value)); }} setSubdomain={(value) => setSubdomain(slugify(value))} setColor={setColor} close={() => setCreating(false)} submit={createSchool} />}</SchoolShell>;
 }
 
 function Directory({ schools, query, setStatus, onDeleted, rootDomain, session }: { schools: School[]; query: string; setStatus: (id: string, status: SchoolStatus, loadedSchool?: School) => void; onDeleted: (school: School) => void; rootDomain: string | null; session: ReturnType<typeof usePlatformSession> }) {
@@ -521,6 +521,90 @@ function Onboarding({ applications, approve, openSignup, rootDomain, session }: 
     </div>
   </div>;
 }
+function AcademicCalendar() {
+  type CalendarTerm = { id: string; name: string; starts_on: string; ends_on: string; is_active: boolean };
+  type CalendarYear = { id: string; name: string; starts_on: string; ends_on: string; is_current: boolean; terms: CalendarTerm[] };
+  type CalendarSchool = { id: string; name: string; subdomain: string; years: CalendarYear[] };
+  const [schools, setSchools] = useState<CalendarSchool[]>([]);
+  const [schoolId, setSchoolId] = useState("all");
+  const [yearName, setYearName] = useState("2026/2027");
+  const [yearStart, setYearStart] = useState("2026-09-08");
+  const [yearEnd, setYearEnd] = useState("2027-07-23");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const load = useCallback(async () => {
+    setError("");
+    try {
+      const response = await platformApiFetch("/api/platform/academic-calendar");
+      const payload = await response.json().catch(() => null) as { schools?: CalendarSchool[]; error?: string } | null;
+      if (!response.ok) throw new Error(payload?.error ?? "Could not load academic calendars");
+      setSchools(payload?.schools ?? []);
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "Could not load academic calendars");
+    }
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  async function runAction(body: Record<string, unknown>, success: string) {
+    setError("");
+    setNotice("");
+    try {
+      const response = await platformApiFetch("/api/platform/academic-calendar", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const payload = await response.json().catch(() => null) as { error?: string } | null;
+      if (!response.ok) throw new Error(payload?.error ?? "Calendar action failed");
+      setNotice(success);
+      await load();
+    } catch (actionError) {
+      setError(actionError instanceof Error ? actionError.message : "Calendar action failed");
+    }
+  }
+
+  function applyCalendar() {
+    void runAction({
+      action: "create_year", school_id: schoolId, name: yearName, starts_on: yearStart, ends_on: yearEnd, is_current: true,
+      terms: [
+        { name: "Term 1", starts_on: "2026-09-08", ends_on: "2026-12-17" },
+        { name: "Term 2", starts_on: "2027-01-05", ends_on: "2027-03-25" },
+        { name: "Term 3", starts_on: "2027-04-20", ends_on: "2027-07-22" },
+      ],
+    }, "2026/2027 academic calendar applied.");
+  }
+
+  return <div className="p-5">
+    {(error || notice) && <p role="status" className={cn("mb-4 rounded-md border px-4 py-3 text-sm", error ? "border-destructive/20 bg-destructive/5 text-destructive" : "border-emerald-500/20 bg-emerald-500/5 text-emerald-700")}>{error || notice}</p>}
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(280px,360px)]">
+      <div className="rounded-lg border border-border p-4">
+        <h2 className="font-display text-lg font-bold">Apply 2026/2027 calendar</h2>
+        <p className="mt-1 text-sm text-muted-foreground">The Super Admin controls year and term lifecycle. Schools only edit term dates after setup.</p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <Field label="School"><select className="input" value={schoolId} onChange={(event) => setSchoolId(event.target.value)}><option value="all">All schools</option>{schools.map((school) => <option key={school.id} value={school.id}>{school.name}</option>)}</select></Field>
+          <Field label="Academic year"><input className="input" value={yearName} onChange={(event) => setYearName(event.target.value)} /></Field>
+          <Field label="Academic year starts"><input className="input" type="date" value={yearStart} onChange={(event) => setYearStart(event.target.value)} /></Field>
+          <Field label="Academic year ends"><input className="input" type="date" value={yearEnd} onChange={(event) => setYearEnd(event.target.value)} /></Field>
+        </div>
+        <div className="mt-4 grid gap-2 text-sm">
+          <p><strong>Term 1:</strong> 8 Sep 2026 – 17 Dec 2026</p>
+          <p><strong>Term 2:</strong> 5 Jan 2027 – 25 Mar 2027</p>
+          <p><strong>Term 3:</strong> 20 Apr 2027 – 22 Jul 2027</p>
+          <p><strong>BECE:</strong> 5–12 May 2027</p>
+          <p><strong>Mid-term break:</strong> 5–6 Nov 2026</p>
+        </div>
+        <Button className="mt-5" onClick={applyCalendar}><CalendarDays />Apply calendar</Button>
+      </div>
+
+      <div className="rounded-lg border border-border p-4">
+        <h2 className="font-display text-lg font-bold">School periods</h2>
+        <div className="mt-3 max-h-[520px] space-y-4 overflow-auto">
+          {schools.map((school) => <article key={school.id} className="rounded-md border border-border p-3"><p className="font-medium">{school.name}</p>{school.years.map((year) => <div key={year.id} className="mt-3"><div className="flex items-center justify-between gap-2"><p className="text-sm font-medium">{year.name}{year.is_current && " · Current"}</p><Button size="sm" variant="ghost" onClick={() => void runAction({ action: "set_active_year", year_id: year.id }, "Academic year set current.")}>{year.is_current ? "Active" : "Set active"}</Button></div><ul className="mt-2 space-y-2">{year.terms.map((term) => <li key={term.id} className="flex items-center justify-between gap-2 text-xs"><span>{term.name} · {term.starts_on} to {term.ends_on}</span><Button size="sm" variant="outline" onClick={() => void runAction({ action: "set_active_term", term_id: term.id }, "Active term updated.")}>{term.is_active ? "Active" : "Set active"}</Button></li>)}</ul></div>)}</article>)}
+          {schools.length === 0 && <p className="text-sm text-muted-foreground">No schools loaded.</p>}
+        </div>
+      </div>
+    </div>
+  </div>;
+}
+
 function Health({ schools }: { schools: School[] }) { return <div className="p-5"><div className="grid gap-4 md:grid-cols-3"><HealthCard icon={Activity} title="Platform API" value="Operational" note="Tenant and platform endpoint checks ready" tone="good" /><HealthCard icon={Clock3} title="Audit coverage" value="Enabled" note="Schools, payments, and reconciliation events" tone="good" /><HealthCard icon={Eye} title="Suspended tenants" value={String(schools.filter((school) => school.status === "Suspended").length)} note="Blocked from normal school access" tone="warning" /></div><div className="mt-5 rounded-lg border border-border bg-background/60 p-4"><h2 className="font-display text-lg font-bold">Platform safeguards</h2><ul className="mt-3 space-y-2 text-sm text-muted-foreground"><li>• School tenants are separated by school ID and database policies.</li><li>• Super Admin workspaces remain separate from normal school administration.</li><li>• School suspension becomes enforceable at sign-in once server-side authentication is connected.</li></ul></div></div>; }
 function CreateDialog({ name, subdomain, color, setName, setSubdomain, setColor, close, submit }: { name: string; subdomain: string; color: string; setName: (value: string) => void; setSubdomain: (value: string) => void; setColor: (value: string) => void; close: () => void; submit: (event: FormEvent) => void }) { return <div className="fixed inset-0 z-50 grid place-items-center bg-foreground/30 p-4 backdrop-blur-sm"><form onSubmit={submit} className="glass-panel w-full max-w-md rounded-lg p-6 shadow-2xl"><div className="flex items-start justify-between gap-4"><div><h2 className="font-display text-xl font-bold">Create school tenant</h2><p className="mt-1 text-sm text-muted-foreground">Creates a trial workspace and first School Admin seat.</p></div><Button type="button" variant="ghost" size="icon" onClick={close} aria-label="Close"><X /></Button></div><Field label="School name"><input required value={name} onChange={(event) => setName(event.target.value)} placeholder="Sunrise International School" className="input" /></Field><Field label="Subdomain"><div className="flex h-10 items-center rounded-md border border-input bg-background/70"><input required value={subdomain} onChange={(event) => setSubdomain(event.target.value)} placeholder="sunrise" className="min-w-0 flex-1 bg-transparent px-3 text-sm outline-none" /><span className="pr-3 text-xs text-muted-foreground">.yourdomain.com</span></div></Field><Field label="Primary colour"><div className="flex h-10 items-center gap-3 rounded-md border border-input bg-background/70 px-3"><input type="color" value={color} onChange={(event) => setColor(event.target.value)} className="size-6 cursor-pointer rounded border-0 bg-transparent p-0" /><span className="font-mono text-sm uppercase">{color}</span></div></Field><div className="mt-6 flex justify-end gap-2"><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button type="submit"><UserPlus />Create tenant</Button></div></form></div>; }
 function Tab({ active, set, label }: { active: boolean; set: () => void; label: string }) { return <button type="button" onClick={set} className={cn("rounded px-3 py-1.5 text-xs font-medium transition-colors", active ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>{label}</button>; }
