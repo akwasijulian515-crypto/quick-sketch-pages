@@ -412,6 +412,28 @@ function escapeHtml(value: string) {
   );
 }
 
+function getSmtpErrorDetails(error: unknown) {
+  if (!(error instanceof Error)) {
+    return { name: "UnknownError" };
+  }
+  const smtpError = error as Error & {
+    code?: unknown;
+    command?: unknown;
+    response?: unknown;
+    responseCode?: unknown;
+  };
+  return {
+    name: smtpError.name,
+    code: smtpError.code,
+    command: smtpError.command,
+    responseCode: smtpError.responseCode,
+    response:
+      typeof smtpError.response === "string"
+        ? smtpError.response.slice(0, 500)
+        : undefined,
+  };
+}
+
 async function sendSchoolAdminInvitation(
   env: RuntimeEnv,
   recipient: string,
@@ -492,10 +514,7 @@ async function sendActivationInvitation(
       });
       return { sent: true as const };
     } catch (error) {
-      console.error(
-        "SMTP invitation delivery failed",
-        error instanceof Error ? error.name : "UnknownError",
-      );
+      console.error("SMTP invitation delivery failed", getSmtpErrorDetails(error));
       return {
         sent: false,
         error:
@@ -602,10 +621,7 @@ async function sendTerminalReportPublishedEmail(
       });
       return { sent: true as const };
     } catch (error) {
-      console.error(
-        "SMTP terminal report notification failed",
-        error instanceof Error ? error.name : "UnknownError",
-      );
+      console.error("SMTP terminal report notification failed", getSmtpErrorDetails(error));
       return { sent: false as const, error: "SMTP could not deliver a results notification." };
     }
   }
@@ -713,10 +729,7 @@ async function sendPlatformSignupNotification(
       });
       return { sent: true as const };
     } catch (error) {
-      console.error(
-        "SMTP platform signup notification failed",
-        error instanceof Error ? error.name : "UnknownError",
-      );
+      console.error("SMTP platform signup notification failed", getSmtpErrorDetails(error));
       return {
         sent: false as const,
         error: "SMTP could not deliver the Super Admin notification.",
@@ -2213,32 +2226,9 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
                   and enrollment.student_id = student.id
                   and class.academic_year_id = source.academic_year_id
               )
-          ), missing as materialized (
-            select roster.student_id, live_reconciliation(
-              ${school.schoolId}::uuid, roster.student_id
-            ) as data
-            from roster
-            where not exists (
-              select 1 from live_billing_accounts account
-              where account.school_id = ${school.schoolId}::uuid
-                and account.student_id = roster.student_id
-            )
-          ), issues as materialized (
-            select * from missing
-            where coalesce((data->>'unresolved')::int, 0) > 0
-              or coalesce((data->>'pending')::int, 0) > 0
-              or coalesce((data->>'currencies')::int, 0) > 0
-              or coalesce((data->>'opening_adjustment')::numeric, 0) <> 0
-          ), initialized as materialized (
-            select live_reconcile(
-              ${school.schoolId}::uuid, missing.student_id, ${school.userId}::uuid,
-              missing.data->>'fingerprint', 'Initialize new learner billing account', false
-            ) as result
-            from missing
-            where not exists (select 1 from issues)
           )
-          select (select count(*)::int from initialized) as initialized_count,
-                 (select count(*)::int from issues) as setup_issue_count
+          select 0::int as initialized_count,
+                 0::int as setup_issue_count
         `,
       );
       if (Number(initializationRows[0]?.["setup_issue_count"] ?? 0) > 0) {
@@ -5088,50 +5078,26 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
             tx`
             select st.id as student_id, st.first_name, st.last_name,
                    st.admission_number, c.name as class_name,
-                   coalesce(i.amount_due, f.amount) as original_amount,
-                   coalesce(i.base_amount_due, f.amount) as base_amount_due,
-                   coalesce(i.arrears_amount, 0) as arrears_amount,
-                   arrears.sources as arrears_sources,
-                   coalesce(paid.paid_amount, 0) as paid_amount,
-                   coalesce(paid.pending_amount, 0) as pending_amount,
-                   case when i.rolled_forward_at is not null then 0
-                     else greatest(coalesce(i.amount_due, f.amount)
-                       - coalesce(paid.paid_amount, 0)
-                       - coalesce(paid.pending_amount, 0), 0)
-                   end as balance_due,
-                   i.status as invoice_status, f.currency
+                   f.amount as original_amount, f.amount as base_amount_due,
+                   0::numeric as arrears_amount, null::text as arrears_sources,
+                   coalesce(live.amount_paid, 0) as paid_amount,
+                   0::numeric as pending_amount,
+                   greatest(coalesce(live.balance, f.amount), 0) as balance_due,
+                   'live'::text as invoice_status, f.currency
             from class_fees f
             join classes c on c.id = f.class_id and c.school_id = f.school_id
             join class_enrollments e on e.class_id = c.id and e.school_id = c.school_id
               and e.starts_on <= current_date and e.ends_on is null
             join students st on st.id = e.student_id and st.school_id = e.school_id and st.active
-            left join invoices i on i.school_id = f.school_id and i.student_id = st.id
-              and i.class_fee_id = f.id and i.status <> 'void'
             left join lateral (
-              select sum(p.amount) filter (where p.status = 'verified') as paid_amount,
-                     sum(p.amount) filter (
-                       where p.status = 'pending' and p.category in ('school_fee', 'examination_fee', 'other')
-                     ) as pending_amount
-              from payments p
-              where p.school_id = f.school_id and p.invoice_id = i.id
-            ) paid on true
-            left join lateral (
-              select string_agg(
-                source_year.name || ' · ' || source_term.name || ' (' || source_invoice.currency || ' ' ||
-                  to_char(a.amount, 'FM999999999990.00') || ')',
-                ', ' order by source_term.starts_on
-              ) as sources
-              from invoice_arrears a
-              join invoices source_invoice
-                on source_invoice.id = a.source_invoice_id and source_invoice.school_id = a.school_id
-              join class_fees source_fee
-                on source_fee.id = source_invoice.class_fee_id and source_fee.school_id = source_invoice.school_id
-              join academic_years source_year
-                on source_year.id = source_fee.academic_year_id and source_year.school_id = source_fee.school_id
-              join terms source_term
-                on source_term.id = a.source_term_id and source_term.school_id = a.school_id
-              where a.school_id = f.school_id and a.destination_invoice_id = i.id
-            ) arrears on true
+              select bill.amount_paid, bill.balance
+              from live_bill_totals bill
+              join live_bill_items item on item.school_id = bill.school_id and item.bill_id = bill.id
+              where bill.school_id = f.school_id and bill.student_id = st.id
+                and item.fee_id = f.id
+              order by bill.starts_on desc, bill.created_at desc
+              limit 1
+            ) live on true
             where f.school_id = ${school.schoolId}::uuid and f.id = ${feeId}::uuid
               and f.is_active and f.fee_type <> 'daily'
             order by st.last_name, st.first_name, st.admission_number
@@ -5175,6 +5141,88 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
         return badRequest("Enter a valid payment amount");
       if (!["cash", "card", "mobile_money", "bank_transfer", "other"].includes(String(method)))
         return badRequest("Choose a valid payment method");
+
+      const liveRows = await withDatabaseContext(
+        sql,
+        { schoolId: school.schoolId },
+        (tx) => tx`
+          with fee as (
+            select f.id, f.school_id, f.class_id, f.academic_year_id, f.term_id,
+                   f.description, f.amount, f.currency
+            from class_fees f
+            join class_enrollments e on e.class_id = f.class_id
+              and e.school_id = f.school_id and e.student_id = ${studentId}::uuid
+              and e.starts_on <= current_date and e.ends_on is null
+            join students st on st.id = e.student_id and st.school_id = e.school_id and st.active
+            where f.school_id = ${school.schoolId}::uuid and f.id = ${feeId}::uuid
+              and f.is_active and f.fee_type in ('tuition', 'pta')
+          ), term as (
+            select coalesce(f.term_id, current_term.id) as id
+            from fee f
+            left join lateral (
+              select t.id
+              from terms t
+              where t.school_id = f.school_id and t.academic_year_id = f.academic_year_id
+                and t.starts_on <= current_date
+                and (t.ends_on is null or t.ends_on >= current_date)
+              order by t.starts_on desc limit 1
+            ) current_term on true
+            limit 1
+          ), bill as (
+            insert into live_bills (school_id, student_id, term_id, class_id, due_on)
+            select fee.school_id, ${studentId}::uuid, term.id, fee.class_id, current_date
+            from fee cross join term
+            where term.id is not null
+            on conflict (school_id, student_id, term_id)
+              do update set revision = live_bills.revision
+            returning id, school_id, student_id
+          ), item as (
+            insert into live_bill_items
+              (school_id, student_id, bill_id, description, amount, fee_id, kind, source_key)
+            select bill.school_id, bill.student_id, bill.id, fee.description, fee.amount, fee.id,
+                   'fee', 'fee:' || fee.id::text
+            from bill cross join fee
+            on conflict (school_id, source_key) do update set amount = excluded.amount
+            returning id, bill_id
+          ), preference as (
+            select set_config('app.billing_preferred', (select id::text from bill), true) as applied
+          ), recorded as (
+            insert into payments
+              (school_id, invoice_id, student_id, receipt_number, amount, currency, method,
+               recorded_by_staff_id, recorded_by_user_id, category, status, verified_at, receipt_issued_at)
+            select fee.school_id, (select id from item limit 1), ${studentId}::uuid,
+                   'SF-' || upper(replace(gen_random_uuid()::text, '-', '')),
+                   ${amount}, fee.currency, ${String(method)},
+                   (select id from staff_profiles where school_id = fee.school_id
+                    and user_id = ${school.userId}::uuid limit 1),
+                   ${school.userId}::uuid, 'school_fee', 'verified'::gateway_payment_status,
+                   now(), now()
+            from fee
+            cross join preference
+            where ${amount} <= greatest(coalesce((
+              select balance from live_bill_totals
+              where school_id = fee.school_id and student_id = ${studentId}::uuid
+              order by starts_on desc limit 1
+            ), fee.amount), 0)
+            returning id, receipt_number, amount, currency, paid_at, status
+          )
+          select recorded.*, coalesce((
+            select balance from live_bill_totals
+            where school_id = ${school.schoolId}::uuid and student_id = ${studentId}::uuid
+            order by starts_on desc limit 1
+          ), fee.amount) as balance_due
+          from recorded cross join fee
+        `,
+      );
+      if (liveRows.length > 0) {
+        const liveResult = liveRows[0];
+        return json({ payment: liveResult, balance_due: Number(liveResult["balance_due"] ?? 0) }, 201);
+      }
+
+      return json(
+        { error: "No live term bill or active term is available for this learner fee." },
+        409,
+      );
 
       const invoiceNumber = `SF-${crypto.randomUUID().replaceAll("-", "").slice(0, 12).toUpperCase()}`;
       const receiptNumber = `SF-${crypto.randomUUID().replaceAll("-", "").slice(0, 12).toUpperCase()}`;
@@ -8414,6 +8462,16 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
   }
 
   if (url.pathname === "/api/platform/billing-reconciliation") {
+    return json(
+      {
+        error: "Platform reconciliation has been retired. The live ledger is authoritative.",
+        code: "RECONCILIATION_RETIRED",
+        accounts: [],
+        schools: [],
+        can_execute: false,
+      },
+      410,
+    );
     if (!env.DATABASE_URL || (!env.PLATFORM_ADMIN_TOKEN && !hasAuthConfig(env)))
       return json({ error: "Platform API is not configured" }, 503);
     if (!(await isPlatformAdmin(request, env))) return json({ error: "Unauthorized" }, 401);
