@@ -8635,6 +8635,33 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
       return json({ deleted: true });
     }
 
+    if (action === "create_term") {
+      const yearId = typeof body["year_id"] === "string" ? body["year_id"] : "";
+      if (!uuidOrNull(yearId)) return badRequest("Choose a valid academic year");
+      const year = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
+        select ay.id, ay.school_id, ay.starts_on, ay.ends_on,
+               (select count(*)::int from terms term where term.academic_year_id=ay.id) as term_count
+        from academic_years ay where ay.id=${yearId}::uuid
+      `);
+      if (!year[0]) return json({ error: "Academic year not found" }, 404);
+      const termCount = Number(year[0]["term_count"] ?? 0);
+      if (termCount >= 3) return json({ error: "Every academic year can have only three terms." }, 409);
+      const termName = `Term ${termCount + 1}`;
+      const yearStart = String(year[0]["starts_on"]);
+      const yearEnd = String(year[0]["ends_on"]);
+      const defaultTerm = termName === "Term 1"
+        ? { starts_on: yearStart, ends_on: yearEnd }
+        : termName === "Term 2"
+          ? { starts_on: yearStart, ends_on: yearEnd }
+          : { starts_on: yearStart, ends_on: yearEnd };
+      await withDatabaseContext(sql, { schoolId: String(year[0]["school_id"]), platformAdmin: true }, (tx) => tx`
+        insert into terms(school_id,academic_year_id,name,starts_on,ends_on,is_active)
+        values(${String(year[0]["school_id"])}::uuid,${yearId}::uuid,${termName},${defaultTerm.starts_on}::date,${defaultTerm.ends_on}::date,false)
+        on conflict(academic_year_id,name) do nothing
+      `);
+      return json({ created: true, term_name: termName });
+    }
+
     if (action === "delete_term") {
       const termId = typeof body["term_id"] === "string" ? body["term_id"] : "";
       if (!uuidOrNull(termId)) return badRequest("Choose a valid term");
@@ -8650,7 +8677,6 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
     const startsOn = typeof body["starts_on"] === "string" ? body["starts_on"] : "";
     const endsOn = typeof body["ends_on"] === "string" ? body["ends_on"] : "";
     const isCurrent = body["is_current"] === true;
-    const terms = Array.isArray(body["terms"]) ? body["terms"] : [];
     if (name.length < 2 || !validIsoDate(startsOn) || !validIsoDate(endsOn) || startsOn >= endsOn)
       return badRequest("Enter valid academic year name and dates");
 
@@ -8678,19 +8704,40 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
         select id from academic_years where school_id=${school.id}::uuid and name=${name} limit 1
       `);
       if (!year[0]) continue;
-      for (const rawTerm of terms) {
-        if (!rawTerm || typeof rawTerm !== "object") continue;
-        const term = rawTerm as Record<string, unknown>;
-        const termName = typeof term["name"] === "string" ? term["name"].trim() : "";
-        const termStarts = typeof term["starts_on"] === "string" ? term["starts_on"] : "";
-        const termEnds = typeof term["ends_on"] === "string" ? term["ends_on"] : "";
-        if (termName.length < 2 || !validIsoDate(termStarts) || !validIsoDate(termEnds) || termStarts >= termEnds) continue;
+      const yearStart = new Date(`${startsOn}T00:00:00Z`);
+      const yearEnd = new Date(`${endsOn}T00:00:00Z`);
+      const yearSpanDays = Math.floor((yearEnd.getTime() - yearStart.getTime()) / 86_400_000);
+      const term1End = yearSpanDays > 0
+        ? new Date(yearStart.getTime() + Math.floor(yearSpanDays * 0.42) * 86_400_000).toISOString().slice(0, 10)
+        : endsOn;
+      const term2Start = new Date(new Date(`${term1End}T00:00:00Z`).getTime() + 86_400_000).toISOString().slice(0, 10);
+      const term2End = new Date(yearStart.getTime() + Math.floor(yearSpanDays * 0.72) * 86_400_000).toISOString().slice(0, 10);
+      const term3Start = new Date(new Date(`${term2End}T00:00:00Z`).getTime() + 86_400_000).toISOString().slice(0, 10);
+      const ges2026 = name === "2026/2027" && startsOn === "2026-09-08" && endsOn === "2027-07-23";
+      const defaultTerms = ges2026
+        ? [
+            { name: "Term 1", starts_on: "2026-09-08", ends_on: "2026-12-17" },
+            { name: "Term 2", starts_on: "2027-01-05", ends_on: "2027-03-25" },
+            { name: "Term 3", starts_on: "2027-04-20", ends_on: "2027-07-22" },
+          ]
+        : [
+            { name: "Term 1", starts_on: startsOn, ends_on: term1End },
+            { name: "Term 2", starts_on: term2Start, ends_on: term2End },
+            { name: "Term 3", starts_on: term3Start, ends_on: endsOn },
+          ];
+      for (const defaultTerm of defaultTerms) {
         await withDatabaseContext(sql, { schoolId: school.id, platformAdmin: true }, (tx) => tx`
           insert into terms(school_id,academic_year_id,name,starts_on,ends_on,is_active)
-          values(${school.id}::uuid,${String(year[0]["id"])}::uuid,${termName},${termStarts}::date,${termEnds}::date,${termName === "Term 1"})
+          values(${school.id}::uuid,${String(year[0]["id"])}::uuid,${defaultTerm.name},${defaultTerm.starts_on}::date,${defaultTerm.ends_on}::date,${defaultTerm.name === "Term 1"})
           on conflict(academic_year_id,name) do update set starts_on=excluded.starts_on,ends_on=excluded.ends_on,is_active=excluded.is_active
         `);
       }
+      await withDatabaseContext(sql, { schoolId: school.id, platformAdmin: true }, (tx) => tx`
+        delete from terms term
+        where term.school_id=${school.id}::uuid
+          and term.academic_year_id=${String(year[0]["id"])}::uuid
+          and term.name not in ('Term 1','Term 2','Term 3')
+      `);
     }
     return json({ created: true, schools: targetSchools.length }, 201);
   }

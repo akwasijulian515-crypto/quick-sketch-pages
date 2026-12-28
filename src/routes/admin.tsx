@@ -564,11 +564,6 @@ function AcademicCalendar() {
   function applyCalendar() {
     void runAction({
       action: "create_year", school_id: schoolId, name: yearName, starts_on: yearStart, ends_on: yearEnd, is_current: true,
-      terms: [
-        { name: "Term 1", starts_on: "2026-09-08", ends_on: "2026-12-17" },
-        { name: "Term 2", starts_on: "2027-01-05", ends_on: "2027-03-25" },
-        { name: "Term 3", starts_on: "2027-04-20", ends_on: "2027-07-22" },
-      ],
     }, "2026/2027 academic calendar applied.");
   }
 
@@ -577,7 +572,7 @@ function AcademicCalendar() {
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(280px,360px)]">
       <div className="rounded-lg border border-border p-4">
         <h2 className="font-display text-lg font-bold">Apply 2026/2027 calendar</h2>
-        <p className="mt-1 text-sm text-muted-foreground">The Super Admin controls year and term lifecycle. Schools only edit term dates after setup.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Every academic year starts with exactly three terms: Term 1, Term 2, and Term 3. Schools only edit term dates after setup.</p>
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <Field label="School"><select className="input" value={schoolId} onChange={(event) => setSchoolId(event.target.value)}><option value="all">All schools</option>{schools.map((school) => <option key={school.id} value={school.id}>{school.name}</option>)}</select></Field>
           <Field label="Academic year"><input className="input" value={yearName} onChange={(event) => setYearName(event.target.value)} /></Field>
@@ -597,7 +592,33 @@ function AcademicCalendar() {
       <div className="rounded-lg border border-border p-4">
         <h2 className="font-display text-lg font-bold">School periods</h2>
         <div className="mt-3 max-h-[520px] space-y-4 overflow-auto">
-          {schools.map((school) => <article key={school.id} className="rounded-md border border-border p-3"><p className="font-medium">{school.name}</p>{school.years.map((year) => <div key={year.id} className="mt-3"><div className="flex items-center justify-between gap-2"><p className="text-sm font-medium">{year.name}{year.is_current && " · Current"}</p><Button size="sm" variant="ghost" onClick={() => void runAction({ action: "set_active_year", year_id: year.id }, "Academic year set current.")}>{year.is_current ? "Active" : "Set active"}</Button></div><ul className="mt-2 space-y-2">{year.terms.map((term) => <li key={term.id} className="flex items-center justify-between gap-2 text-xs"><span>{term.name} · {term.starts_on} to {term.ends_on}</span><Button size="sm" variant="outline" onClick={() => void runAction({ action: "set_active_term", term_id: term.id }, "Active term updated.")}>{term.is_active ? "Active" : "Set active"}</Button></li>)}</ul></div>)}</article>)}
+          {schools.map((school) => (
+            <article key={school.id} className="rounded-md border border-border p-3">
+              <p className="font-medium">{school.name}</p>
+              {school.years.map((year) => (
+                <div key={year.id} className="mt-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-medium">{year.name}{year.is_current && " · Current"}</p>
+                    <Button size="sm" variant="ghost" onClick={() => void runAction({ action: "set_active_year", year_id: year.id }, "Academic year set current.")}>{year.is_current ? "Active" : "Set active"}</Button>
+                  </div>
+                  <ul className="mt-2 space-y-2">
+                    {year.terms.map((term) => (
+                      <li key={term.id} className="flex items-center justify-between gap-2 text-xs">
+                        <span>{term.name} · {term.starts_on} to {term.ends_on}</span>
+                        <Button size="sm" variant="outline" onClick={() => void runAction({ action: "set_active_term", term_id: term.id }, "Active term updated.")}>{term.is_active ? "Active" : "Set active"}</Button>
+                      </li>
+                    ))}
+                  </ul>
+                  {year.terms.length < 3 && (
+                    <Button size="sm" variant="outline" className="mt-2" onClick={() => void runAction({ action: "create_term", year_id: year.id }, `Term ${year.terms.length + 1} added.`)}>
+                      <Plus /> Add Term {year.terms.length + 1}
+                    </Button>
+                  )}
+                  {year.terms.length === 3 && <p className="mt-2 text-xs text-muted-foreground">Three terms configured. No fourth term allowed.</p>}
+                </div>
+              ))}
+            </article>
+          ))}
           {schools.length === 0 && <p className="text-sm text-muted-foreground">No schools loaded.</p>}
         </div>
       </div>
