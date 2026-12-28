@@ -18,6 +18,7 @@ import { Route as ClassesRouteImport } from './routes/classes'
 import { Route as CouponsRouteImport } from './routes/coupons'
 import { Route as DailyPaymentsRouteImport } from './routes/daily-payments'
 import { Route as DashboardRouteImport } from './routes/dashboard'
+import { Route as DemoRouteImport } from './routes/demo'
 import { Route as FinanceRouteImport } from './routes/finance'
 import { Route as GradesRouteImport } from './routes/grades'
 import { Route as GuestRouteImport } from './routes/guest'
@@ -81,6 +82,11 @@ const DailyPaymentsRoute = DailyPaymentsRouteImport.update({
 const DashboardRoute = DashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DemoRoute = DemoRouteImport.update({
+  id: '/demo',
+  path: '/demo',
   getParentRoute: () => rootRouteImport,
 } as any)
 const FinanceRoute = FinanceRouteImport.update({
@@ -189,6 +195,7 @@ export interface FileRoutesByFullPath {
   '/coupons': typeof CouponsRoute
   '/daily-payments': typeof DailyPaymentsRoute
   '/dashboard': typeof DashboardRoute
+  '/demo': typeof DemoRoute
   '/finance': typeof FinanceRoute
   '/grades': typeof GradesRoute
   '/guest': typeof GuestRoute
@@ -219,6 +226,7 @@ export interface FileRoutesByTo {
   '/coupons': typeof CouponsRoute
   '/daily-payments': typeof DailyPaymentsRoute
   '/dashboard': typeof DashboardRoute
+  '/demo': typeof DemoRoute
   '/finance': typeof FinanceRoute
   '/grades': typeof GradesRoute
   '/guest': typeof GuestRoute
@@ -250,6 +258,7 @@ export interface FileRoutesById {
   '/coupons': typeof CouponsRoute
   '/daily-payments': typeof DailyPaymentsRoute
   '/dashboard': typeof DashboardRoute
+  '/demo': typeof DemoRoute
   '/finance': typeof FinanceRoute
   '/grades': typeof GradesRoute
   '/guest': typeof GuestRoute
@@ -282,6 +291,7 @@ export interface FileRouteTypes {
     | '/coupons'
     | '/daily-payments'
     | '/dashboard'
+    | '/demo'
     | '/finance'
     | '/grades'
     | '/guest'
@@ -312,6 +322,7 @@ export interface FileRouteTypes {
     | '/coupons'
     | '/daily-payments'
     | '/dashboard'
+    | '/demo'
     | '/finance'
     | '/grades'
     | '/guest'
@@ -342,6 +353,7 @@ export interface FileRouteTypes {
     | '/coupons'
     | '/daily-payments'
     | '/dashboard'
+    | '/demo'
     | '/finance'
     | '/grades'
     | '/guest'
@@ -373,6 +385,7 @@ export interface RootRouteChildren {
   CouponsRoute: typeof CouponsRoute
   DailyPaymentsRoute: typeof DailyPaymentsRoute
   DashboardRoute: typeof DashboardRoute
+  DemoRoute: typeof DemoRoute
   FinanceRoute: typeof FinanceRoute
   GradesRoute: typeof GradesRoute
   GuestRoute: typeof GuestRoute
@@ -456,6 +469,13 @@ declare module '@tanstack/react-router' {
       path: '/dashboard'
       fullPath: '/dashboard'
       preLoaderRoute: typeof DashboardRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/demo': {
+      id: '/demo'
+      path: '/demo'
+      fullPath: '/demo'
+      preLoaderRoute: typeof DemoRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/finance': {
@@ -615,6 +635,7 @@ const rootRouteChildren: RootRouteChildren = {
   CouponsRoute: CouponsRoute,
   DailyPaymentsRoute: DailyPaymentsRoute,
   DashboardRoute: DashboardRoute,
+  DemoRoute: DemoRoute,
   FinanceRoute: FinanceRoute,
   GradesRoute: GradesRoute,
   GuestRoute: GuestRoute,

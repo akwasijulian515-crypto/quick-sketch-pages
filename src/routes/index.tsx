@@ -81,6 +81,9 @@ function HomePage() {
             <Button asChild variant="ghost" className="hidden sm:inline-flex">
               <Link to="/login">Sign in</Link>
             </Button>
+            <Button asChild variant="outline" className="hidden lg:inline-flex">
+              <Link to="/demo">Try it out</Link>
+            </Button>
             <Button asChild className="max-[420px]:px-2">
               <Link to="/signup">
                 <span className="min-[421px]:hidden">Register</span>
@@ -107,6 +110,9 @@ function HomePage() {
               </Button>
               <Button asChild size="lg" variant="outline" className="h-auto min-h-11 border-sidebar-foreground/40 bg-transparent px-5 text-sidebar-foreground hover:bg-sidebar-foreground/10 hover:text-sidebar-foreground">
                 <Link to="/login">Sign in</Link>
+              </Button>
+              <Button asChild size="lg" variant="secondary" className="h-auto min-h-11 px-5">
+                <Link to="/demo">Try it out</Link>
               </Button>
             </div>
             <p className="mt-7 flex items-center gap-2 text-xs opacity-90"><CircleCheck className="size-4 shrink-0" />Your school’s name, crest, and colours. Your own space.</p>
