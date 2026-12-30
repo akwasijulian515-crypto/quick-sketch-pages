@@ -38,6 +38,7 @@ const navigation = [
   { label: "Classes", to: "/classes", icon: School, group: "Academics" },
   { label: "Teachers", to: "/teachers", icon: UsersRound, group: "Academics" },
   { label: "Payments", to: "/payments", icon: ReceiptText, group: "Finance" },
+  { label: "Term bills", to: "/term-billing", icon: FileText, group: "Finance" },
   { label: "Daily payments", to: "/daily-payments", icon: Banknote, group: "Finance" },
 ] as const;
 
@@ -60,6 +61,7 @@ const schoolAdminNavigation = [
   { label: "School holidays", to: "/school-admin", section: "calendar", icon: CalendarOff, group: "Calendar" },
   { label: "Daily payments", to: "/daily-payments", icon: Banknote, group: "Finance" },
   { label: "Payments", to: "/payments", icon: ReceiptText, group: "Finance" },
+  { label: "Term bills", to: "/term-billing", icon: FileText, group: "Finance" },
   { label: "Financial records", to: "/student-finances", icon: WalletCards, group: "Finance" },
   { label: "Fee structures", to: "/school-admin", section: "fees", icon: Coins, group: "Finance" },
   { label: "Daily reconciliation", to: "/reconciliation", icon: ShieldCheck, group: "Finance" },
@@ -79,6 +81,7 @@ const studentNavigation = [
 
 const financeNavigation = [
   { label: "Finance desk", to: "/finance", icon: LayoutDashboard, group: "Core" },
+  { label: "Term bills", to: "/term-billing", icon: FileText, group: "Finance" },
   { label: "Daily payments", to: "/daily-payments", icon: Banknote, group: "Finance" },
   { label: "Daily reconciliation", to: "/reconciliation", icon: ShieldCheck, group: "Finance" },
 ] as const;
