@@ -28,6 +28,7 @@ type AcademicYear = {
     name: string;
     starts_on: string;
     ends_on: string;
+    dates_configured: boolean;
     school_days: number;
     scheduled_school_days: number;
     is_current: boolean;
@@ -262,7 +263,7 @@ function AcademicSetupPage() {
         )}
         <div className="mt-6 rounded-lg border border-border bg-muted/20 p-4 text-sm text-muted-foreground">
           Academic years, term dates, and the active term are managed by the Super Admin. School
-          Admins can edit only open term dates.
+          Admins can configure missing dates and edit dates for open terms.
         </div>
         <section className="glass-panel mt-4 rounded-lg p-5">
           <h2 className="font-display text-lg font-bold">School academic periods</h2>
@@ -280,7 +281,7 @@ function AcademicSetupPage() {
                     {year.name}
                     {year.is_current ? " · Current" : ""}
                     <span className="ml-2 text-xs font-normal text-muted-foreground">
-                      {year.terms.length}/3 terms configured
+                      {year.terms.filter((term) => term.dates_configured).length}/3 terms have dates configured
                     </span>
                   </h3>
                   {year.terms.length ? (
@@ -295,11 +296,14 @@ function AcademicSetupPage() {
                             <div className="flex flex-wrap items-start justify-between gap-3">
                               <div className="text-sm">
                                 <span className="font-medium">
-                                  {term.name} · {term.starts_on} to {term.ends_on}
+                                  {term.name}
+                                  {term.dates_configured
+                                    ? ` · ${term.starts_on} to ${term.ends_on}`
+                                    : " · Dates need configuration"}
                                   {term.is_current ? " · Active term" : ""}
                                   {term.is_closed ? " · Term closed" : ""}
                                 </span>
-                                <span className="mt-1 block text-xs text-muted-foreground">
+                                {term.dates_configured ? <span className="mt-1 block text-xs text-muted-foreground">
                                   {term.school_days} school days after holidays (scheduled:{" "}
                                   {term.scheduled_school_days}) ·{" "}
                                   {term.attendance_register_closed_at
@@ -312,6 +316,7 @@ function AcademicSetupPage() {
                                       ? "Arrears will carry after pending payments are resolved and next-term fees are set up"
                                       : "Unpaid term-based fees carry forward after the end date"}
                                 </span>
+                                : <span className="mt-1 block text-xs text-amber-700">This term is active, but date-based school operations will remain unavailable until your School Admin configures its dates.</span>}
                               </div>
                               <div className="flex flex-wrap gap-2">
                                 {!termLocked && (
@@ -325,10 +330,14 @@ function AcademicSetupPage() {
                                       )
                                     }
                                   >
-                                    {editingTermId === term.id ? "Cancel edit" : "Edit details"}
+                                    {editingTermId === term.id
+                                      ? "Cancel edit"
+                                      : term.dates_configured
+                                        ? "Edit details"
+                                        : "Configure dates"}
                                   </Button>
                                 )}
-                                {!term.attendance_register_closed_at && (
+                                {term.dates_configured && !term.attendance_register_closed_at && (
                                   <Button
                                     size="sm"
                                     variant="outline"
@@ -338,7 +347,7 @@ function AcademicSetupPage() {
                                     Close attendance register
                                   </Button>
                                 )}
-                                {term.name.toLowerCase().includes("term 3") && !term.is_closed && (
+                                {term.dates_configured && term.name.toLowerCase().includes("term 3") && !term.is_closed && (
                                   <Button
                                     size="sm"
                                     variant="outline"
@@ -360,7 +369,7 @@ function AcademicSetupPage() {
                                     name="term_start"
                                     required
                                     type="date"
-                                    defaultValue={term.starts_on}
+                                    defaultValue={term.dates_configured ? term.starts_on : ""}
                                   />
                                 </Field>
                                 <Field label="Ends">
@@ -368,7 +377,7 @@ function AcademicSetupPage() {
                                     name="term_end"
                                     required
                                     type="date"
-                                    defaultValue={term.ends_on}
+                                    defaultValue={term.dates_configured ? term.ends_on : ""}
                                   />
                                 </Field>
                                 <Field label="Scheduled school days (before holidays)">
@@ -379,7 +388,7 @@ function AcademicSetupPage() {
                                     min="1"
                                     max="366"
                                     step="1"
-                                    defaultValue={term.scheduled_school_days}
+                                    defaultValue={term.dates_configured ? term.scheduled_school_days : ""}
                                   />
                                 </Field>
                                 <div className="flex items-end gap-2">
@@ -397,7 +406,7 @@ function AcademicSetupPage() {
                                 </div>
                                 <p className="text-xs text-muted-foreground sm:col-span-2 lg:col-span-4">
                                   Weekday holidays inside the term are automatically deducted from
-                                  scheduled school days. Dates must stay within the academic year.
+                                  scheduled school days.                                   Set the school's actual term dates. Dates must stay within the academic year.
                                 </p>
                               </form>
                             )}

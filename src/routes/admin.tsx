@@ -531,7 +531,7 @@ function Onboarding({ applications, approve, openSignup, rootDomain, session }: 
   </div>;
 }
 function AcademicCalendar() {
-  type CalendarTerm = { id: string; name: string; starts_on: string; ends_on: string; is_active: boolean };
+  type CalendarTerm = { id: string; name: string; starts_on: string; ends_on: string; is_active: boolean; dates_configured: boolean };
   type CalendarYear = { id: string; name: string; starts_on: string; ends_on: string; is_current: boolean; terms: CalendarTerm[] };
   type CalendarSchool = { id: string; name: string; subdomain: string; years: CalendarYear[] };
   const [schools, setSchools] = useState<CalendarSchool[]>([]);
@@ -695,7 +695,7 @@ function AcademicCalendar() {
                         {dateRanges.size > 1 ? " · Existing date ranges differ by school" : ` · ${year.starts_on.slice(0, 10)} to ${year.ends_on.slice(0, 10)}`}
                       </p>
                     </div>
-                    <Button size="sm" variant="ghost" disabled={saving || yearSchools.size !== schools.length || isYearActiveEverywhere(year)} onClick={() => void runAction({ action: "set_active_year", year_id: year.id }, "Active academic year updated for all schools.")}>{isYearActiveEverywhere(year) ? "Active everywhere" : "Set active everywhere"}</Button>
+                    <Button size="sm" variant="ghost" disabled={saving || isYearActiveEverywhere(year)} onClick={() => void runAction({ action: "set_active_year", year_id: year.id }, "Active academic year updated for all schools.")}>{isYearActiveEverywhere(year) ? "Active everywhere" : "Set active everywhere"}</Button>
                   </div>
                   <ul className="mt-2 space-y-2">
                     {[...terms.values()].map(({ term, schools: termSchools, dateRanges: termDateRanges }) => {
@@ -707,19 +707,38 @@ function AcademicCalendar() {
                       return (
                         <li key={term.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
                           <span>
-                            {term.name} · {termDateRanges.size === 1
+                            {term.name} · {termDateRanges.size === 1 && term.dates_configured
                               ? `${term.starts_on.slice(0, 10)} to ${term.ends_on.slice(0, 10)}`
-                              : "dates vary by school"}
+                              : termDateRanges.size > 1 ? "dates vary by school" : "dates need school configuration"}
                             {termSchools.size !== schools.length &&
                               ` · configured for ${termSchools.size}/${schools.length} schools`}
                           </span>
-                          <Button size="sm" variant="outline" disabled={saving || yearSchools.size !== schools.length || termSchools.size !== schools.length || activeEverywhere} onClick={() => void runAction({ action: "set_active_term", term_id: term.id }, "Active term updated for all schools.")}>{activeEverywhere ? "Active everywhere" : "Set active everywhere"}</Button>
+                          <Button size="sm" variant="outline" disabled={saving || activeEverywhere} onClick={() => void runAction({ action: "set_active_term", term_id: term.id }, "Active term selected for all schools. Schools can now configure their own term dates.")}>{activeEverywhere ? "Active everywhere" : "Set active everywhere"}</Button>
                         </li>
                       );
                     })}
                   </ul>
-                  {nextSharedTermNumber(year) > 0 && yearSchools.size === schools.length && (
-                    addingTerm?.yearId === year.id ? (
+                  {nextSharedTermNumber(year) > 0 && (
+                    <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="mt-2"
+                      disabled={saving}
+                      onClick={() =>
+                        void runAction(
+                          {
+                            action: "set_active_term",
+                            year_id: year.id,
+                            term_number: nextSharedTermNumber(year),
+                          },
+                          `Term ${nextSharedTermNumber(year)} activated for all schools. School admins can configure their own dates.`,
+                        )
+                      }
+                    >
+                      Set Term {nextSharedTermNumber(year)} active; schools configure dates
+                    </Button>
+                    {addingTerm?.yearId === year.id ? (
                       <form className="mt-3 grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2" onSubmit={(event) => void createTerm(event)}>
                         <p className="text-sm font-medium sm:col-span-2">Term {addingTerm.nextTerm} dates for schools missing that term</p>
                         <Field label="Starts"><input className="input" required type="date" min={year.starts_on.slice(0, 10)} max={year.ends_on.slice(0, 10)} value={termStart} onChange={(event) => setTermStart(event.target.value)} /></Field>
@@ -737,11 +756,12 @@ function AcademicCalendar() {
                       }}>
                         <Plus />Add or complete Term {nextSharedTermNumber(year)}
                       </Button>
-                    )
+                    )}
+                    </>
                   )}
                   {terms.size > 0 && nextSharedTermNumber(year) > 0 && <p className="mt-2 text-xs text-muted-foreground">Term dates are added only where missing; existing school term dates and linked records are preserved.</p>}
                   {terms.size === 0 && <p className="mt-2 text-xs text-muted-foreground">Add term dates here; they will be created for every school.</p>}
-                  {yearSchools.size !== schools.length && <p className="mt-2 text-xs text-amber-700">This year is missing from some schools. Add the year for all schools to manage its terms and activate it globally.</p>}
+                  {yearSchools.size !== schools.length && <p className="mt-2 text-xs text-amber-700">Missing years are added automatically when you activate this year.</p>}
                   {nextSharedTermNumber(year) === 0 && <p className="mt-2 text-xs text-muted-foreground">All three terms are configured across schools.</p>}
                 </div>
             </article>

@@ -71,9 +71,9 @@ async function copyAcademicCalendarToSchool(sql: ReturnType<typeof database>, sc
           source.created_at
         limit 1
       )
-      insert into terms(school_id, academic_year_id, name, starts_on, ends_on, is_active)
+      insert into terms(school_id, academic_year_id, name, starts_on, ends_on, is_active, dates_configured)
       select ${schoolId}::uuid, target_year.id, source_term.name,
-             source_term.starts_on, source_term.ends_on, source_term.is_active
+             source_term.starts_on, source_term.ends_on, source_term.is_active, source_term.dates_configured
       from source_school source
       join academic_years source_year on source_year.school_id = source.id
       join terms source_term on source_term.academic_year_id = source_year.id
@@ -2770,7 +2770,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
                   select t.id, t.name, t.starts_on, t.ends_on, ay.name as academic_year_name
                   from terms t
                   join academic_years ay on ay.id = t.academic_year_id and ay.school_id = t.school_id
-                  where t.school_id = st.school_id and t.is_active
+                  where t.school_id = st.school_id and t.is_active and t.dates_configured
                   order by t.starts_on desc limit 1
                 ) t on true
                 where g.school_id = ${school.schoolId}::uuid and g.user_id = ${school.userId}::uuid
@@ -2928,7 +2928,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
             selected_term as materialized (
               select t.id, t.name, ay.name as academic_year_name, t.starts_on, t.ends_on
               from terms t join academic_years ay on ay.id = t.academic_year_id and ay.school_id = t.school_id
-              where t.school_id = ${school.schoolId}::uuid and t.is_active
+              where t.school_id = ${school.schoolId}::uuid and t.is_active and t.dates_configured
               order by t.starts_on desc limit 1
             )
             select st.id as student_id, st.first_name, st.last_name, st.admission_number,
@@ -6405,6 +6405,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
             t.name as term_name,
             t.starts_on as term_starts_on,
             t.ends_on as term_ends_on,
+            t.dates_configured as term_dates_configured,
             coalesce(
               t.school_days_override,
               (select count(*)::int
@@ -6448,6 +6449,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
             name: string;
             starts_on: string;
             ends_on: string;
+            dates_configured: boolean;
             school_days: number;
             scheduled_school_days: number;
             is_current: boolean;
@@ -6476,6 +6478,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
             name: String(row["term_name"]),
             starts_on: isoDateValue(row["term_starts_on"]),
             ends_on: isoDateValue(row["term_ends_on"]),
+            dates_configured: row["term_dates_configured"] === true,
             school_days: Number(row["term_school_days"] ?? 0),
             scheduled_school_days: Number(row["term_scheduled_school_days"] ?? 0),
             is_current: row["term_is_current"] === true,
@@ -6561,7 +6564,8 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
           update terms t
           set starts_on = ${startsOn}::date,
               ends_on = ${endsOn}::date,
-              school_days_override = ${schoolDays}
+              school_days_override = ${schoolDays},
+              dates_configured = true
           from valid_term valid
           where t.id = valid.id and t.school_id = valid.school_id
           returning t.id, t.name, t.starts_on, t.ends_on, t.school_days_override
@@ -7152,7 +7156,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
             select t.id, t.school_id, t.academic_year_id, t.name
             from terms t
             join selected_year y on y.id = t.academic_year_id and y.school_id = t.school_id
-            where ${termId}::uuid is null and t.is_active
+            where ${termId}::uuid is null and t.is_active and t.dates_configured
             order by t.starts_on
             limit 1
           ),
@@ -8151,7 +8155,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
                ay.id as year_id, ay.name as year_name, ay.starts_on as year_starts_on,
                ay.ends_on as year_ends_on, ay.is_current,
                t.id as term_id, t.name as term_name, t.starts_on as term_starts_on,
-               t.ends_on as term_ends_on, t.is_active
+               t.ends_on as term_ends_on, t.is_active, t.dates_configured
         from schools s
         left join academic_years ay on ay.school_id=s.id
         left join terms t on t.academic_year_id=ay.id and t.school_id=s.id
@@ -8171,7 +8175,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
           school.years.push(year);
         }
         if (row["term_id"] != null) {
-          year.terms.push({ id: String(row["term_id"]), name: String(row["term_name"]), starts_on: isoDateValue(row["term_starts_on"]), ends_on: isoDateValue(row["term_ends_on"]), is_active: row["is_active"] === true });
+          year.terms.push({ id: String(row["term_id"]), name: String(row["term_name"]), starts_on: isoDateValue(row["term_starts_on"]), ends_on: isoDateValue(row["term_ends_on"]), is_active: row["is_active"] === true, dates_configured: row["dates_configured"] === true });
         }
       }
       return json({ schools: [...schools.values()] });
@@ -8191,16 +8195,26 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
       `);
       const selectedYear = year[0];
       if (!selectedYear) return json({ error: "Academic year not found" }, 404);
-      const matches = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
-        select count(*)::int as matched_schools,
-               (select count(*)::int from schools) as total_schools
-        from academic_years
-        where name=${String(selectedYear["name"])}
-      `);
-      if (Number(matches[0]?.["matched_schools"] ?? 0) !== Number(matches[0]?.["total_schools"] ?? 0))
-        return json({ error: "This academic year is not configured for every school yet. Add it for all schools before activating it." }, 409);
       await withDatabaseContext(sql, { platformAdmin: true }, (tx) => [
         tx`update academic_years set is_current=false where is_current`,
+        tx`
+          insert into academic_years(school_id, name, starts_on, ends_on, is_current)
+          select school.id, ${String(selectedYear["name"])}, source_year.starts_on,
+                 source_year.ends_on, false
+          from schools school
+          cross join lateral (
+            select starts_on, ends_on
+            from academic_years
+            where name=${String(selectedYear["name"])}
+            order by is_current desc
+            limit 1
+          ) source_year
+          where not exists (
+            select 1 from academic_years existing
+            where existing.school_id=school.id and existing.name=${String(selectedYear["name"])}
+          )
+          on conflict(school_id, name) do nothing
+        `,
         tx`
           update academic_years
           set is_current=true
@@ -8212,31 +8226,67 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
 
     if (action === "set_active_term") {
       const termId = typeof body["term_id"] === "string" ? body["term_id"] : "";
-      if (!uuidOrNull(termId)) return badRequest("Choose a valid term");
-      const term = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
-        select term.id, year.name as year_name, term.name as term_name
-        from terms term
-        join academic_years year
-          on year.id=term.academic_year_id and year.school_id=term.school_id
-        where term.id=${termId}::uuid
-      `);
-      const selectedTerm = term[0];
-      if (!selectedTerm) return json({ error: "Term not found" }, 404);
-      const matches = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
-        select count(*)::int as matched_schools,
-               (select count(*)::int from schools) as total_schools
-        from terms term
-        join academic_years year
-          on year.id=term.academic_year_id and year.school_id=term.school_id
-        where year.name=${String(selectedTerm["year_name"])}
-          and term.name=${String(selectedTerm["term_name"])}
-      `);
-      if (Number(matches[0]?.["matched_schools"] ?? 0) !== Number(matches[0]?.["total_schools"] ?? 0))
-        return json({ error: "This term is missing from one or more schools. Complete it for every school before activating it globally." }, 409);
-      const yearName = String(selectedTerm["year_name"]);
-      const termName = String(selectedTerm["term_name"]);
+      let yearName: string;
+      let termName: string;
+      if (uuidOrNull(termId)) {
+        const term = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
+          select year.name as year_name, term.name as term_name
+          from terms term
+          join academic_years year
+            on year.id=term.academic_year_id and year.school_id=term.school_id
+          where term.id=${termId}::uuid
+        `);
+        if (!term[0]) return json({ error: "Term not found" }, 404);
+        yearName = String(term[0]["year_name"]);
+        termName = String(term[0]["term_name"]);
+      } else {
+        const yearId = typeof body["year_id"] === "string" ? body["year_id"] : "";
+        const termNumber = Number(body["term_number"]);
+        if (!uuidOrNull(yearId) || !Number.isInteger(termNumber) || termNumber < 1 || termNumber > 3)
+          return badRequest("Choose a valid academic year and term");
+        const year = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
+          select name from academic_years where id=${yearId}::uuid
+        `);
+        if (!year[0]) return json({ error: "Academic year not found" }, 404);
+        yearName = String(year[0]["name"]);
+        termName = `Term ${termNumber}`;
+      }
       await withDatabaseContext(sql, { platformAdmin: true }, (tx) => [
         tx`update terms set is_active=false where is_active`,
+        tx`update academic_years set is_current=false where is_current`,
+        tx`
+          insert into academic_years(school_id, name, starts_on, ends_on, is_current)
+          select school.id, ${yearName}, source_year.starts_on, source_year.ends_on, false
+          from schools school
+          cross join lateral (
+            select starts_on, ends_on
+            from academic_years
+            where name=${yearName}
+            order by is_current desc
+            limit 1
+          ) source_year
+          where not exists (
+            select 1 from academic_years existing
+            where existing.school_id=school.id and existing.name=${yearName}
+          )
+          on conflict(school_id, name) do nothing
+        `,
+        tx`
+          insert into terms(
+            school_id, academic_year_id, name, starts_on, ends_on, is_active, dates_configured
+          )
+          select year.school_id, year.id, ${termName}, year.starts_on, year.ends_on, false, false
+          from academic_years year
+          join schools school on school.id=year.school_id
+          where year.name=${yearName}
+            and not exists (
+              select 1 from terms existing
+              where existing.school_id=year.school_id
+                and existing.academic_year_id=year.id
+                and existing.name=${termName}
+            )
+          on conflict(academic_year_id, name) do nothing
+        `,
         tx`
           update terms term
           set is_active=true
@@ -8245,7 +8295,6 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
             and year.name=${yearName}
             and term.name=${termName}
         `,
-        tx`update academic_years set is_current=false where is_current`,
         tx`
           update academic_years
           set is_current=true
