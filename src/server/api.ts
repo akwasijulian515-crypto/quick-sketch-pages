@@ -8420,17 +8420,25 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
       return badRequest("Enter valid academic year name and dates");
 
     const existing = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
-      select count(*)::int as existing_count from academic_years where name=${name}
+      select count(*)::int as existing_count,
+             coalesce(bool_or(starts_on <> ${startsOn}::date or ends_on <> ${endsOn}::date), false) as dates_differ
+      from academic_years
+      where name=${name}
     `);
-    if (Number(existing[0]?.["existing_count"] ?? 0) > 0)
-      return json({ error: `Academic year ${name} already exists for one or more schools.` }, 409);
+    if (existing[0]?.["dates_differ"] === true)
+      return json({ error: `Academic year ${name} already exists with different dates for one or more schools.` }, 409);
     const rows = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
       insert into academic_years(school_id,name,starts_on,ends_on,is_current)
-      select id,${name},${startsOn}::date,${endsOn}::date,false
-      from schools
+      select school.id,${name},${startsOn}::date,${endsOn}::date,false
+      from schools school
+      left join academic_years existing_year
+        on existing_year.school_id=school.id and existing_year.name=${name}
+      where existing_year.id is null
       returning id
     `);
-    return json({ created: true, schools: rows.length }, 201);
+    if (rows.length === 0 && Number(existing[0]?.["existing_count"] ?? 0) === 0)
+      return json({ error: "No schools are available to add this academic year." }, 409);
+    return json({ created: true, schools: rows.length, already_configured: Number(existing[0]?.["existing_count"] ?? 0) });
   }
 
   const schoolStatusMatch = url.pathname.match(/^\/api\/platform\/schools\/([0-9a-f-]+)\/status$/i);
