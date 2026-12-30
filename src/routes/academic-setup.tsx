@@ -238,7 +238,8 @@ function AcademicSetupPage() {
           </div>
           <h1 className="font-display text-3xl font-bold">Academic setup</h1>
           <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-            Set up exactly three dated terms per academic year. Term-based unpaid tuition and PTA
+            Review every academic year and its terms. The active term selected by the Super Admin
+            is used as the current period for school operations. Term-based unpaid tuition and PTA
             balances automatically carry into the next term as labeled arrears; daily payments are
             never carried forward. Closing Term 3 opens the teacher promotion register.
           </p>
@@ -260,7 +261,8 @@ function AcademicSetupPage() {
           </p>
         )}
         <div className="mt-6 rounded-lg border border-border bg-muted/20 p-4 text-sm text-muted-foreground">
-          Academic years and term structure are managed by the Super Admin. School Admins can edit only open term dates.
+          Academic years, term dates, and the active term are managed by the Super Admin. School
+          Admins can edit only open term dates.
         </div>
         <section className="glass-panel mt-4 rounded-lg p-5">
           <h2 className="font-display text-lg font-bold">School academic periods</h2>
@@ -294,7 +296,7 @@ function AcademicSetupPage() {
                               <div className="text-sm">
                                 <span className="font-medium">
                                   {term.name} · {term.starts_on} to {term.ends_on}
-                                  {term.is_current ? " · Current" : ""}
+                                  {term.is_current ? " · Active term" : ""}
                                   {term.is_closed ? " · Term closed" : ""}
                                 </span>
                                 <span className="mt-1 block text-xs text-muted-foreground">

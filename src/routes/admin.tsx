@@ -84,6 +84,15 @@ function SuperAdminPage() {
     return () => window.removeEventListener("platform-session-expired", showTokenPrompt);
   }, []);
   useEffect(() => {
+    function syncTabFromHash() {
+      if (window.location.hash === "#academic-calendar") setTab("calendar");
+      else if (!window.location.hash) setTab("schools");
+    }
+    syncTabFromHash();
+    window.addEventListener("hashchange", syncTabFromHash);
+    return () => window.removeEventListener("hashchange", syncTabFromHash);
+  }, []);
+  useEffect(() => {
     void fetch("/api/auth/config")
       .then(async (response) => {
         if (!response.ok) throw new Error("Could not load tenant domain configuration");
@@ -137,7 +146,7 @@ function SuperAdminPage() {
     setSchools((current) => current.filter((item) => item.id !== school.id));
     setApplications((current) => current.filter((application) => application.subdomain !== school.subdomain));
   }
-  return <SchoolShell title="Super Admin" platform><div className="mx-auto max-w-6xl rise"><div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end"><div><div className="mb-3 grid size-10 place-items-center rounded-md bg-secondary text-secondary-foreground ring-1 ring-border"><ShieldCheck className="size-5" /></div><h1 className="font-display text-3xl font-bold">Klasora Platform</h1><p className="mt-2 max-w-2xl text-sm text-muted-foreground">Control school tenants, approve onboarding, and oversee platform health without entering a school&apos;s operational workspace.</p></div>{session.authenticated && <Button onClick={() => setCreating(true)}><Plus />Create school</Button>}</div><section className="mt-7 grid gap-3 sm:grid-cols-3"><Metric label="Active schools" value={String(schools.filter((school) => school.status === "Active").length)} note={`${schools.length} total tenant workspaces`} /><Metric label="Pending onboarding" value={String(pending.length)} note="Requires Super Admin approval" /><Metric label="Platform students" value={schools.reduce((total, school) => total + (school.students ?? 0), 0).toLocaleString()} note="Across active and trial schools" /></section><section className="glass-panel mt-4 overflow-hidden rounded-lg"><div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-4"><div className="flex rounded-md border border-input bg-background/70 p-1"><Tab active={tab === "schools"} set={() => setTab("schools")} label="School directory" /><Tab active={tab === "onboarding"} set={() => setTab("onboarding")} label={`Onboarding (${pending.length})`} /><Tab active={tab === "calendar"} set={() => setTab("calendar")} label="Academic calendar" /><Tab active={tab === "platform"} set={() => setTab("platform")} label="Platform health" /></div>{tab === "schools" && <div className="flex h-9 max-w-sm flex-1 items-center gap-2 rounded-md border border-input bg-background/70 px-3"><Search className="size-4 text-muted-foreground" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search schools or subdomains" className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground" /></div>}</div>  {tab === "schools" && <Directory schools={schools} query={query} setStatus={updateStatus} onDeleted={removeSchool} rootDomain={rootDomain} session={session} />}{tab === "onboarding" && <Onboarding applications={applications} approve={approve} openSignup={() => navigate({ to: "/signup" })} rootDomain={rootDomain} session={session} />}{tab === "calendar" && <AcademicCalendar />}{tab === "platform" && <Health schools={schools} />}</section></div>{creating && <CreateDialog name={name} subdomain={subdomain} color={color} setName={(value) => { setName(value); setSubdomain(slugify(value)); }} setSubdomain={(value) => setSubdomain(slugify(value))} setColor={setColor} close={() => setCreating(false)} submit={createSchool} />}</SchoolShell>;
+  return <SchoolShell title="Super Admin" platform><div className="mx-auto max-w-6xl rise"><div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end"><div><div className="mb-3 grid size-10 place-items-center rounded-md bg-secondary text-secondary-foreground ring-1 ring-border"><ShieldCheck className="size-5" /></div><h1 className="font-display text-3xl font-bold">Klasora Platform</h1><p className="mt-2 max-w-2xl text-sm text-muted-foreground">Control school tenants, approve onboarding, and oversee platform health without entering a school&apos;s operational workspace.</p></div>{session.authenticated && <Button onClick={() => setCreating(true)}><Plus />Create school</Button>}</div><section className="mt-7 grid gap-3 sm:grid-cols-3"><Metric label="Active schools" value={String(schools.filter((school) => school.status === "Active").length)} note={`${schools.length} total tenant workspaces`} /><Metric label="Pending onboarding" value={String(pending.length)} note="Requires Super Admin approval" /><Metric label="Platform students" value={schools.reduce((total, school) => total + (school.students ?? 0), 0).toLocaleString()} note="Across active and trial schools" /></section><section className="glass-panel mt-4 overflow-hidden rounded-lg"><div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-4"><div className="flex rounded-md border border-input bg-background/70 p-1"><Tab active={tab === "schools"} set={() => setTab("schools")} label="School directory" /><Tab active={tab === "onboarding"} set={() => setTab("onboarding")} label={`Onboarding (${pending.length})`} /><Tab active={tab === "calendar"} set={() => { setTab("calendar"); window.history.replaceState(null, "", "/admin#academic-calendar"); }} label="Academic calendar" /><Tab active={tab === "platform"} set={() => setTab("platform")} label="Platform health" /></div>{tab === "schools" && <div className="flex h-9 max-w-sm flex-1 items-center gap-2 rounded-md border border-input bg-background/70 px-3"><Search className="size-4 text-muted-foreground" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search schools or subdomains" className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground" /></div>}</div>  {tab === "schools" && <Directory schools={schools} query={query} setStatus={updateStatus} onDeleted={removeSchool} rootDomain={rootDomain} session={session} />}{tab === "onboarding" && <Onboarding applications={applications} approve={approve} openSignup={() => navigate({ to: "/signup" })} rootDomain={rootDomain} session={session} />}{tab === "calendar" && <AcademicCalendar />}{tab === "platform" && <Health schools={schools} />}</section></div>{creating && <CreateDialog name={name} subdomain={subdomain} color={color} setName={(value) => { setName(value); setSubdomain(slugify(value)); }} setSubdomain={(value) => setSubdomain(slugify(value))} setColor={setColor} close={() => setCreating(false)} submit={createSchool} />}</SchoolShell>;
 }
 
 function Directory({ schools, query, setStatus, onDeleted, rootDomain, session }: { schools: School[]; query: string; setStatus: (id: string, status: SchoolStatus, loadedSchool?: School) => void; onDeleted: (school: School) => void; rootDomain: string | null; session: ReturnType<typeof usePlatformSession> }) {
@@ -527,9 +536,13 @@ function AcademicCalendar() {
   type CalendarSchool = { id: string; name: string; subdomain: string; years: CalendarYear[] };
   const [schools, setSchools] = useState<CalendarSchool[]>([]);
   const [schoolId, setSchoolId] = useState("all");
-  const [yearName, setYearName] = useState("2026/2027");
-  const [yearStart, setYearStart] = useState("2026-09-08");
-  const [yearEnd, setYearEnd] = useState("2027-07-23");
+  const [yearName, setYearName] = useState("");
+  const [yearStart, setYearStart] = useState("");
+  const [yearEnd, setYearEnd] = useState("");
+  const [addingTerm, setAddingTerm] = useState<{ yearId: string; nextTerm: number } | null>(null);
+  const [termStart, setTermStart] = useState("");
+  const [termEnd, setTermEnd] = useState("");
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -547,7 +560,8 @@ function AcademicCalendar() {
 
   useEffect(() => { void load(); }, [load]);
 
-  async function runAction(body: Record<string, unknown>, success: string) {
+  async function runAction(body: Record<string, unknown>, success: string): Promise<boolean> {
+    setSaving(true);
     setError("");
     setNotice("");
     try {
@@ -556,37 +570,61 @@ function AcademicCalendar() {
       if (!response.ok) throw new Error(payload?.error ?? "Calendar action failed");
       setNotice(success);
       await load();
+      return true;
     } catch (actionError) {
       setError(actionError instanceof Error ? actionError.message : "Calendar action failed");
+      return false;
+    } finally {
+      setSaving(false);
     }
   }
 
-  function applyCalendar() {
-    void runAction({
-      action: "create_year", school_id: schoolId, name: yearName, starts_on: yearStart, ends_on: yearEnd, is_current: true,
-    }, "2026/2027 academic calendar applied.");
+  async function createYear(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const saved = await runAction({
+      action: "create_year",
+      school_id: schoolId,
+      name: yearName.trim(),
+      starts_on: yearStart,
+      ends_on: yearEnd,
+      is_current: false,
+    }, "Academic year added.");
+    if (saved) {
+      setYearName("");
+      setYearStart("");
+      setYearEnd("");
+    }
+  }
+
+  async function createTerm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!addingTerm) return;
+    const saved = await runAction({
+      action: "create_term",
+      year_id: addingTerm.yearId,
+      starts_on: termStart,
+      ends_on: termEnd,
+    }, `Term ${addingTerm.nextTerm} added.`);
+    if (saved) {
+      setAddingTerm(null);
+      setTermStart("");
+      setTermEnd("");
+    }
   }
 
   return <div className="p-5">
     {(error || notice) && <p role="status" className={cn("mb-4 rounded-md border px-4 py-3 text-sm", error ? "border-destructive/20 bg-destructive/5 text-destructive" : "border-emerald-500/20 bg-emerald-500/5 text-emerald-700")}>{error || notice}</p>}
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(280px,360px)]">
       <div className="rounded-lg border border-border p-4">
-        <h2 className="font-display text-lg font-bold">Apply 2026/2027 calendar</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Every academic year starts with exactly three terms: Term 1, Term 2, and Term 3. Schools only edit term dates after setup.</p>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <h2 className="font-display text-lg font-bold">Add academic year</h2>
+        <p className="mt-1 text-sm text-muted-foreground">Create a year for one school or all schools. Add its three term date ranges below; existing school calendars won’t be overwritten.</p>
+        <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={(event) => void createYear(event)}>
           <Field label="School"><select className="input" value={schoolId} onChange={(event) => setSchoolId(event.target.value)}><option value="all">All schools</option>{schools.map((school) => <option key={school.id} value={school.id}>{school.name}</option>)}</select></Field>
-          <Field label="Academic year"><input className="input" value={yearName} onChange={(event) => setYearName(event.target.value)} /></Field>
-          <Field label="Academic year starts"><input className="input" type="date" value={yearStart} onChange={(event) => setYearStart(event.target.value)} /></Field>
-          <Field label="Academic year ends"><input className="input" type="date" value={yearEnd} onChange={(event) => setYearEnd(event.target.value)} /></Field>
-        </div>
-        <div className="mt-4 grid gap-2 text-sm">
-          <p><strong>Term 1:</strong> 8 Sep 2026 – 17 Dec 2026</p>
-          <p><strong>Term 2:</strong> 5 Jan 2027 – 25 Mar 2027</p>
-          <p><strong>Term 3:</strong> 20 Apr 2027 – 22 Jul 2027</p>
-          <p><strong>BECE:</strong> 5–12 May 2027</p>
-          <p><strong>Mid-term break:</strong> 5–6 Nov 2026</p>
-        </div>
-        <Button className="mt-5" onClick={applyCalendar}><CalendarDays />Apply calendar</Button>
+          <Field label="Academic year"><input className="input" required minLength={2} value={yearName} onChange={(event) => setYearName(event.target.value)} placeholder="2027/2028" /></Field>
+          <Field label="Academic year starts"><input className="input" required type="date" value={yearStart} onChange={(event) => setYearStart(event.target.value)} /></Field>
+          <Field label="Academic year ends"><input className="input" required type="date" value={yearEnd} onChange={(event) => setYearEnd(event.target.value)} /></Field>
+          <Button className="sm:col-span-2" type="submit" disabled={saving}><CalendarDays />Add academic year</Button>
+        </form>
       </div>
 
       <div className="rounded-lg border border-border p-4">
@@ -598,23 +636,41 @@ function AcademicCalendar() {
               {school.years.map((year) => (
                 <div key={year.id} className="mt-3">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-medium">{year.name}{year.is_current && " · Current"}</p>
-                    <Button size="sm" variant="ghost" onClick={() => void runAction({ action: "set_active_year", year_id: year.id }, "Academic year set current.")}>{year.is_current ? "Active" : "Set active"}</Button>
+                    <p className="text-sm font-medium">{year.name}{year.is_current && " · Active year"}</p>
+                    <Button size="sm" variant="ghost" disabled={saving || year.is_current} onClick={() => void runAction({ action: "set_active_year", year_id: year.id }, "Active academic year updated.")}>{year.is_current ? "Active year" : "Set active year"}</Button>
                   </div>
                   <ul className="mt-2 space-y-2">
                     {year.terms.map((term) => (
                       <li key={term.id} className="flex items-center justify-between gap-2 text-xs">
                         <span>{term.name} · {term.starts_on} to {term.ends_on}</span>
-                        <Button size="sm" variant="outline" onClick={() => void runAction({ action: "set_active_term", term_id: term.id }, "Active term updated.")}>{term.is_active ? "Active" : "Set active"}</Button>
+                        <Button size="sm" variant="outline" disabled={saving || term.is_active} onClick={() => void runAction({ action: "set_active_term", term_id: term.id }, "Active term updated for this school.")}>{term.is_active ? "Active term" : "Set active term"}</Button>
                       </li>
                     ))}
                   </ul>
                   {year.terms.length < 3 && (
-                    <Button size="sm" variant="outline" className="mt-2" onClick={() => void runAction({ action: "create_term", year_id: year.id }, `Term ${year.terms.length + 1} added.`)}>
-                      <Plus /> Add Term {year.terms.length + 1}
-                    </Button>
+                    addingTerm?.yearId === year.id ? (
+                      <form className="mt-3 grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2" onSubmit={(event) => void createTerm(event)}>
+                        <p className="text-sm font-medium sm:col-span-2">Term {addingTerm.nextTerm} dates</p>
+                        <Field label="Starts"><input className="input" required type="date" min={year.starts_on} max={year.ends_on} value={termStart} onChange={(event) => setTermStart(event.target.value)} /></Field>
+                        <Field label="Ends"><input className="input" required type="date" min={year.starts_on} max={year.ends_on} value={termEnd} onChange={(event) => setTermEnd(event.target.value)} /></Field>
+                        <div className="flex gap-2 sm:col-span-2">
+                          <Button type="submit" size="sm" disabled={saving}>{saving ? "Saving..." : `Add Term ${addingTerm.nextTerm}`}</Button>
+                          <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => setAddingTerm(null)}>Cancel</Button>
+                        </div>
+                      </form>
+                    ) : (
+                      <Button size="sm" variant="outline" className="mt-2" disabled={saving} onClick={() => {
+                        setAddingTerm({ yearId: year.id, nextTerm: year.terms.length + 1 });
+                        setTermStart("");
+                        setTermEnd("");
+                      }}>
+                        <Plus />Add Term {year.terms.length + 1}
+                      </Button>
+                    )
                   )}
-                  {year.terms.length === 3 && <p className="mt-2 text-xs text-muted-foreground">Three terms configured. No fourth term allowed.</p>}
+                  {year.terms.length > 0 && year.terms.length < 3 && <p className="mt-2 text-xs text-muted-foreground">Term dates must fall within the year and not overlap another term.</p>}
+                  {year.terms.length === 0 && <p className="mt-2 text-xs text-muted-foreground">Add the term dates for this year. Terms are shown to the tenant as they are created.</p>}
+                  {year.terms.length === 3 && <p className="mt-2 text-xs text-muted-foreground">Three terms configured.</p>}
                 </div>
               ))}
             </article>

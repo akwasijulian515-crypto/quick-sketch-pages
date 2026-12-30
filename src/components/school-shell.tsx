@@ -42,7 +42,8 @@ const navigation = [
 ] as const;
 
 const platformNavigation = [
-  { label: "School directory", to: "/admin", icon: Building2, group: "Platform" },
+  { label: "School directory", to: "/admin", hash: "", icon: Building2, group: "Platform" },
+  { label: "Academic calendar", to: "/admin", hash: "academic-calendar", icon: CalendarDays, group: "Platform" },
   { label: "Bulk billing reconciliation", to: "/platform-billing", icon: WalletCards, group: "Platform" },
 ] as const;
 
@@ -179,11 +180,8 @@ function Sidebar({
                 ? location.search["section"]
                 : "profile";
             const active =
-              parentPortal && item.to === "/parent"
-                ? pathname === item.to &&
-                  (itemHash
-                    ? location.hash.replace(/^#/, "") === itemHash
-                    : !location.hash.replace(/^#/, ""))
+              itemHash !== undefined
+                ? pathname === item.to && location.hash.replace(/^#/, "") === itemHash
                 : itemSection
                   ? pathname === item.to && currentSection === itemSection
                   : pathname === item.to && !(item.to === "/teachers" && viewingSubjects);
@@ -203,9 +201,7 @@ function Sidebar({
                 ) : null}
                 <Link
                   to={item.to}
-                  {...(parentPortal && item.to === "/parent" && itemHash !== undefined
-                    ? { hash: itemHash }
-                    : {})}
+                  {...(itemHash !== undefined ? { hash: itemHash } : {})}
                   {...(itemSection ? { search: { section: itemSection } } : {})}
                   onClick={onNavigate}
                   className={cn(
