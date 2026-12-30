@@ -1282,10 +1282,18 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
       crestUrl: row?.["crest_url"] ? String(row["crest_url"]) : "",
       contactEmail: row?.["contact_email"] ? String(row["contact_email"]) : "",
       contactPhone: row?.["contact_phone"] ? String(row["contact_phone"]) : "",
+      billAddress: row?.["bill_address"] ? String(row["bill_address"]) : "",
+      billPaymentDetails: row?.["bill_payment_details"]
+        ? String(row["bill_payment_details"])
+        : "",
+      billPaymentDueDate: row?.["bill_payment_due_date"]
+        ? isoDateValue(row["bill_payment_due_date"])
+        : "",
     });
     if (request.method === "GET") {
       const rows = await withDatabaseContext(sql, { schoolId: school.schoolId }, (tx) =>
-        tx`select name, subdomain, primary_color, crest_url, contact_email, contact_phone
+        tx`select name, subdomain, primary_color, crest_url, contact_email, contact_phone,
+                   bill_address, bill_payment_details, bill_payment_due_date
            from schools where id = ${school.schoolId}::uuid`);
       return json({ profile: toProfile(rows[0] as Record<string, unknown> | undefined) });
     }
@@ -1299,18 +1307,31 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
     const crestUrl = text("crestUrl");
     const contactEmail = text("contactEmail");
     const contactPhone = text("contactPhone");
+    const billAddress = text("billAddress");
+    const billPaymentDetails = text("billPaymentDetails");
+    const billPaymentDueDate = text("billPaymentDueDate");
     if (name.length < 2 || name.length > 160) return badRequest("School name must be 2 to 160 characters");
     if (!/^#[0-9a-f]{6}$/i.test(primaryColor)) return badRequest("Brand colour must be a hex code like #1f5c3b");
     if (crestUrl && !/^(https:\/\/|data:image\/)/i.test(crestUrl)) return badRequest("Badge must be an https link or uploaded image");
     if (crestUrl.length > 2_000_000) return badRequest("Badge image is too large");
     if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) return badRequest("Enter a valid contact email");
     if (contactPhone.length > 40) return badRequest("Contact phone is too long");
+    if (billAddress.length > 500) return badRequest("Bill address must be 500 characters or fewer");
+    if (billPaymentDetails.length > 500)
+      return badRequest("Bill payment details must be 500 characters or fewer");
+    if (billPaymentDueDate && !validIsoDate(billPaymentDueDate))
+      return badRequest("Enter a valid payment due date");
     const rows = await withDatabaseContext(sql, { schoolId: school.schoolId }, (tx) =>
       tx`update schools set name = ${name}, primary_color = ${primaryColor},
            crest_url = ${crestUrl || null}, contact_email = ${contactEmail || null},
-           contact_phone = ${contactPhone || null}, updated_at = now()
+           contact_phone = ${contactPhone || null},
+           bill_address = ${billAddress || null},
+           bill_payment_details = ${billPaymentDetails || null},
+           bill_payment_due_date = ${billPaymentDueDate || null}::date,
+           updated_at = now()
          where id = ${school.schoolId}::uuid
-         returning name, subdomain, primary_color, crest_url, contact_email, contact_phone`);
+         returning name, subdomain, primary_color, crest_url, contact_email, contact_phone,
+                   bill_address, bill_payment_details, bill_payment_due_date`);
     if (!rows[0]) return json({ error: "Could not save the school profile" }, 500);
     return json({ ok: true, profile: toProfile(rows[0] as Record<string, unknown>) });
   }
@@ -1953,6 +1974,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
     "/api/school/admission-fees/preview": { POST: ["school_admin", "finance"] },
     "/api/school/admission-fees/generate": { POST: ["school_admin", "finance"] },
     "/api/school/term-charges/status": { GET: ["school_admin", "finance"] },
+    "/api/school/term-bill-settings": { GET: ["school_admin", "finance"] },
     "/api/school/term-charges/start": { POST: ["school_admin", "finance"] },
     "/api/school/term-bill-snapshots": { GET: ["school_admin", "finance"] },
     "/api/school/term-bill-snapshots/preview": { POST: ["school_admin", "finance"] },

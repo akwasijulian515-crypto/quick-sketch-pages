@@ -1226,6 +1226,9 @@ type SchoolProfile = {
   crestUrl: string;
   contactEmail: string;
   contactPhone: string;
+  billAddress: string;
+  billPaymentDetails: string;
+  billPaymentDueDate: string;
 };
 
 function SchoolProfileEditor() {
@@ -1346,6 +1349,21 @@ function SchoolProfileEditor() {
             </FormField>
             <FormField label="Official phone">
               <Input type="tel" maxLength={40} value={profile.contactPhone} onChange={(e) => update("contactPhone", e.target.value)} />
+            </FormField>
+            <FormField label="Bill address (optional)">
+              <Input maxLength={500} value={profile.billAddress} onChange={(e) => update("billAddress", e.target.value)} placeholder="School postal or street address" />
+            </FormField>
+            <FormField label="Payment due date (optional)">
+              <Input type="date" value={profile.billPaymentDueDate} onChange={(e) => update("billPaymentDueDate", e.target.value)} />
+            </FormField>
+            <FormField label="MoMo or bank payment details (optional)">
+              <textarea
+                className="min-h-24 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
+                maxLength={500}
+                value={profile.billPaymentDetails}
+                onChange={(e) => update("billPaymentDetails", e.target.value)}
+                placeholder="MoMo name and number, bank name and account number, or payment instructions"
+              />
             </FormField>
             <div className="flex items-end sm:col-span-2">
               <Button type="submit" disabled={saving}>

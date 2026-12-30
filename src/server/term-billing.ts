@@ -8,12 +8,25 @@ export const termBillingEnabled = (env: RuntimeEnv) => env.TERM_BILLING_V2_ENABL
 
 export async function handleTermBillingApi(request: Request, env: RuntimeEnv, sql: NeonQueryFunction<false, false>, school: School): Promise<Response | null> {
  const url = new URL(request.url);
- const own = url.pathname.startsWith('/api/school/term-charges') || url.pathname.startsWith('/api/school/term-bill-snapshots');
+ const own = url.pathname.startsWith('/api/school/term-charges') || url.pathname.startsWith('/api/school/term-bill-snapshots') || url.pathname === '/api/school/term-bill-settings';
  const payments = ['/api/school/payments','/api/school/other-payments'].includes(url.pathname);
  if (!own && !payments) return null;
  if (!termBillingEnabled(env)) return own ? reply({ enabled: false, error: 'Term billing is awaiting migration review and activation.' }, url.pathname.endsWith('/status') ? 200 : 503) : null;
  const context = { schoolId: school.schoolId };
  try {
+ if (url.pathname === '/api/school/term-bill-settings' && request.method === 'GET') {
+   const rows = await withDatabaseContext(sql, context, tx => tx`
+     select name, contact_phone, bill_address, bill_payment_details, bill_payment_due_date
+     from schools where id=${school.schoolId}::uuid`);
+   const row = rows[0];
+   return reply({ settings: row ? {
+     school_name: row['name'],
+     contact_phone: row['contact_phone'],
+     bill_address: row['bill_address'],
+     bill_payment_details: row['bill_payment_details'],
+     bill_payment_due_date: row['bill_payment_due_date'],
+   } : null });
+ }
  if (url.pathname === '/api/school/term-charges/status' && request.method === 'GET') {
    const rows = await withDatabaseContext(sql, context, tx => tx`
      select t.id as term_id,t.name as term_name,

@@ -56,6 +56,21 @@ type Snapshot = {
   student_id: string;
 };
 type MissingCharge = { student_name?: string; description?: string; amount?: number | string };
+type BillSettings = {
+  school_name: string;
+  contact_phone: string | null;
+  bill_address: string | null;
+  bill_payment_details: string | null;
+  bill_payment_due_date: string | null;
+};
+type PrintEntry = {
+  id: string;
+  bill_number: string;
+  generated_at: string;
+  total_amount_due: number | string;
+  contents: BillStudent;
+  fullPage: boolean;
+};
 
 async function schoolApi<T>(path: string, init?: RequestInit): Promise<T> {
   const url = new URL(path, window.location.origin);
@@ -84,7 +99,8 @@ const money = (value: number | string) =>
   `GH₵${Number(value).toLocaleString("en-GH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 function TermBillingPage() {
-  const { schoolName } = useTenantBranding();
+  const { schoolName, crestUrl } = useTenantBranding();
+  const [billSettings, setBillSettings] = useState<BillSettings | null>(null);
   const [years, setYears] = useState<AcademicYear[]>([]);
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [sourceId, setSourceId] = useState("");
@@ -103,27 +119,79 @@ function TermBillingPage() {
   const terms = useMemo(() => years.flatMap((year) => year.terms), [years]);
   const sourceTerm = terms.find((term) => term.id === sourceId);
   const targetTerm = terms.find((term) => term.id === targetId);
+  const targetYear = years.find((year) => year.terms.some((term) => term.id === targetId));
   const pendingCount =
     preview?.students.filter((student) => Number(student.pending_amount) > 0).length ?? 0;
   const blockedCount = preview?.students.filter((student) => student.blocker).length ?? 0;
   const previewMissingCount =
     preview?.students.reduce((total, student) => total + student.missing_charges.length, 0) ?? 0;
+  const printGroups = useMemo(() => {
+    const entries: PrintEntry[] = preview
+      ? preview.students.map((student) => ({
+          id: student.id,
+          bill_number: "Preview",
+          generated_at: new Date().toISOString(),
+          total_amount_due: student.total_amount_due,
+          contents: student,
+          fullPage:
+            student.items.length > 4 ||
+            student.items.some((item) => item.description.length > 45) ||
+            student.student_name.length > 32 ||
+            student.admission_number.length > 24 ||
+            (student.target_class?.length ?? 0) > 28 ||
+            (billSettings?.bill_payment_details?.length ?? 0) > 125 ||
+            (billSettings?.bill_address?.length ?? 0) > 75,
+        }))
+      : snapshots.map((snapshot) => ({
+          id: snapshot.id,
+          bill_number: snapshot.bill_number,
+          generated_at: snapshot.generated_at,
+          total_amount_due: snapshot.total_amount_due,
+          contents: snapshot.contents,
+          fullPage:
+            snapshot.contents.items.length > 4 ||
+            snapshot.contents.items.some((item) => item.description.length > 45) ||
+            snapshot.contents.student_name.length > 32 ||
+            snapshot.contents.admission_number.length > 24 ||
+            (snapshot.contents.target_class?.length ?? 0) > 28 ||
+            (billSettings?.bill_payment_details?.length ?? 0) > 125 ||
+            (billSettings?.bill_address?.length ?? 0) > 75,
+        }));
+    const groups: { type: "pair" | "long"; entries: PrintEntry[] }[] = [];
+    for (let index = 0; index < entries.length;) {
+      const current = entries[index];
+      if (!current) break;
+      if (current.fullPage) {
+        groups.push({ type: "long", entries: [current] });
+        index += 1;
+      } else {
+        const pair: PrintEntry[] = [current];
+        const next = entries[index + 1];
+        if (next && !next.fullPage) pair.push(next);
+        groups.push({ type: "pair", entries: pair });
+        index += pair.length;
+      }
+    }
+    return groups;
+  }, [billSettings, preview, snapshots]);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const [periods, classResult, status] = await Promise.all([
+      const [periods, classResult, status, settings] = await Promise.all([
         schoolApi<{ academic_years: AcademicYear[] }>("/api/school/academic-periods"),
         schoolApi<{ classes: SchoolClass[] }>("/api/school/classes"),
         schoolApi<{ enabled?: boolean; term_id?: string; missing_charges?: MissingCharge[] }>(
           "/api/school/term-charges/status",
         ),
+        schoolApi<{ settings: BillSettings | null }>("/api/school/term-bill-settings"),
       ]);
       setYears(periods.academic_years);
       setClasses(classResult.classes);
       setEnabled(status.enabled !== false);
       setMissingCharges(status.missing_charges ?? []);
+      setBillSettings(settings.settings);
       if (!sourceId) {
         const allTerms = periods.academic_years.flatMap((year) => year.terms);
         const active = allTerms.find((term) => term.is_current) ?? allTerms[0];
@@ -257,8 +325,12 @@ function TermBillingPage() {
               Preview next-term fees, arrears, and credit for {schoolName}.
             </p>
           </div>
-          <Button variant="outline" onClick={() => window.print()} disabled={!snapshots.length}>
-            <Printer className="mr-2 size-4" /> Print saved bills
+          <Button
+            variant="outline"
+            onClick={() => window.print()}
+            disabled={!snapshots.length && !preview?.students.length}
+          >
+            <Printer className="mr-2 size-4" /> Print {preview ? "preview" : "saved"} bills
           </Button>
         </div>
 
@@ -559,12 +631,149 @@ function TermBillingPage() {
           </section>
         )}
       </div>
-      <style>{`@media print {
-        @page { size: A4; margin: 14mm; }
-        body { background: white !important; color: black !important; }
-        aside, header, nav, button, .print\\\\:hidden { display: none !important; }
-        main { display: block !important; overflow: visible !important; }
-        .bill-card { break-inside: avoid; border: 1px solid #999 !important; color: black !important; box-shadow: none !important; }
+      {printGroups.length > 0 && (
+        <section id="term-bill-print" aria-label="Printable term bills">
+          {printGroups.map((group, groupIndex) => (
+            <div
+              className={group.type === "pair" ? "term-bill-sheet" : "term-bill-long-sheet"}
+              key={`${group.type}-${groupIndex}`}
+            >
+              {group.entries.map((bill) => (
+                <article
+                  className={`term-bill ${group.type === "pair" ? "term-bill-a5" : "term-bill-long"}`}
+                  key={bill.id}
+                >
+                  <header className="term-bill-heading">
+                    {crestUrl && <img src={crestUrl} alt="" className="term-bill-crest" />}
+                    <div>
+                      <h1>{billSettings?.school_name || schoolName}</h1>
+                      {billSettings?.bill_address && <p>{billSettings.bill_address}</p>}
+                      {billSettings?.contact_phone && <p>Phone: {billSettings.contact_phone}</p>}
+                      <p>School Fee Bill</p>
+                    </div>
+                  </header>
+                  <hr />
+                  <h2>
+                    BILL FOR {targetTerm?.name?.toUpperCase() ?? "NEXT TERM"},{" "}
+                    {targetYear?.name ?? ""}
+                  </h2>
+                  <dl className="term-bill-student">
+                    <div>
+                      <dt>Student</dt>
+                      <dd>{bill.contents.student_name}</dd>
+                    </div>
+                    <div>
+                      <dt>Class</dt>
+                      <dd>{bill.contents.target_class ?? "—"}</dd>
+                    </div>
+                    <div>
+                      <dt>ID</dt>
+                      <dd>{bill.contents.admission_number}</dd>
+                    </div>
+                    <div>
+                      <dt>Bill no.</dt>
+                      <dd>{bill.bill_number}</dd>
+                    </div>
+                    <div>
+                      <dt>Date</dt>
+                      <dd>{new Date(bill.generated_at).toLocaleDateString("en-GB")}</dd>
+                    </div>
+                  </dl>
+                  <table className="term-bill-items">
+                    <thead>
+                      <tr>
+                        <th>Item</th>
+                        <th>Amount (GH₵)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {bill.contents.items?.map((item, index) => (
+                        <tr key={`${item.kind}-${index}`}>
+                          <td>{item.description}</td>
+                          <td>
+                            {Number(item.amount).toLocaleString("en-GH", {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot>
+                      <tr>
+                        <th>TOTAL TO PAY</th>
+                        <th>{money(bill.total_amount_due)}</th>
+                      </tr>
+                    </tfoot>
+                  </table>
+                  <div className="term-bill-footer">
+                    {billSettings?.bill_payment_due_date && (
+                      <p>
+                        Payment due:{" "}
+                        {new Date(
+                          `${billSettings.bill_payment_due_date}T00:00:00`,
+                        ).toLocaleDateString("en-GB")}
+                      </p>
+                    )}
+                    {billSettings?.bill_payment_details && (
+                      <p className="term-bill-payment">
+                        Payment details: {billSettings.bill_payment_details}
+                      </p>
+                    )}
+                    <p>Next term begins: {targetTerm?.starts_on ?? "To be announced"}</p>
+                    <div className="term-bill-signatures">
+                      <span>Head teacher: ____________________</span>
+                      <span>Stamp: ____________________</span>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          ))}
+        </section>
+      )}
+      <style>{`#term-bill-print { display: none; }
+      @media print {
+        @page { size: A4 portrait; margin: 10mm; }
+        @page term-bill-pair { size: A4 landscape; margin: 5mm; }
+        body * { visibility: hidden !important; }
+        #term-bill-print, #term-bill-print * { visibility: visible !important; }
+        #term-bill-print {
+          display: block !important;
+          position: absolute !important;
+          inset: 0 auto auto 0 !important;
+          width: 100% !important;
+          padding: 0 !important;
+          color: #111 !important;
+          background: white !important;
+          font: 10pt/1.35 Arial, sans-serif !important;
+        }
+        .term-bill-sheet { page: term-bill-pair; position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 0; height: 200mm; break-after: page; page-break-after: always; }
+        .term-bill-sheet::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; border-left: 1px dashed #555; }
+        .term-bill-a5 { box-sizing: border-box; height: 200mm; padding: 4mm 6mm; break-inside: avoid; overflow-wrap: anywhere; }
+        .term-bill-long-sheet { break-after: page; page-break-after: always; }
+        .term-bill-long { page: auto; }
+        .term-bill-heading { display: flex; align-items: center; gap: 8px; }
+        .term-bill-crest { width: 42px; height: 42px; object-fit: contain; }
+        .term-bill-heading h1 { margin: 0; font-size: 14pt; }
+        .term-bill-heading p { margin: 1px 0 0; }
+        .term-bill h2 { margin: 10px 0; text-align: center; font-size: 11pt; }
+        .term-bill-student { display: grid; grid-template-columns: 2fr 1fr; gap: 3px 8px; margin: 9px 0; }
+        .term-bill-student div { display: flex; gap: 6px; }
+        .term-bill-student dt { font-weight: 700; }
+        .term-bill-student dd { margin: 0; }
+        .term-bill-items { width: 100%; border-collapse: collapse; margin-top: 8px; }
+        .term-bill-items th, .term-bill-items td { padding: 4px 3px; border-bottom: 1px solid #999; text-align: left; }
+        .term-bill-items th:last-child, .term-bill-items td:last-child { text-align: right; }
+        .term-bill-items tr { break-inside: avoid; page-break-inside: avoid; }
+        .term-bill-items tfoot th { border-top: 2px solid #222; font-size: 10pt; }
+        .term-bill-footer { margin-top: 12px; }
+        .term-bill-footer p { margin: 4px 0; }
+        .term-bill-payment { white-space: pre-line; }
+        .term-bill-signatures { display: flex; justify-content: space-between; margin-top: 20px; }
+        .term-bill-long .term-bill-items th, .term-bill-long .term-bill-items td { padding: 8px 4px; }
+        .term-bill-long .term-bill-footer { margin-top: 28px; }
+        .term-bill-long .term-bill-signatures { margin-top: 42px; }
       }`}</style>
     </SchoolShell>
   );

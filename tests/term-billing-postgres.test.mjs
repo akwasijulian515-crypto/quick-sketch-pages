@@ -556,3 +556,19 @@ test("activates a term for every current school under tenant RLS, including newl
     await testDb.exec("rollback");
   }
 });
+
+test("adds optional school bill payment settings without requiring values", async () => {
+  await applyMigration("0045_school_bill_payment_settings.sql");
+  const columns = await query(
+    `select column_name, is_nullable
+     from information_schema.columns
+     where table_schema='public' and table_name='schools'
+       and column_name in ('bill_address','bill_payment_details','bill_payment_due_date')
+     order by column_name`,
+  );
+  assert.deepEqual(columns.rows, [
+    { column_name: "bill_address", is_nullable: "YES" },
+    { column_name: "bill_payment_details", is_nullable: "YES" },
+    { column_name: "bill_payment_due_date", is_nullable: "YES" },
+  ]);
+});
