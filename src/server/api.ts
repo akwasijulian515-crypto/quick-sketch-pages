@@ -8191,36 +8191,36 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
       const yearId = typeof body["year_id"] === "string" ? body["year_id"] : "";
       if (!uuidOrNull(yearId)) return badRequest("Choose a valid academic year");
       const year = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
-        select id, name from academic_years where id=${yearId}::uuid
+        select id, name, starts_on, ends_on from academic_years where id=${yearId}::uuid
       `);
       const selectedYear = year[0];
       if (!selectedYear) return json({ error: "Academic year not found" }, 404);
-      await withDatabaseContext(sql, { platformAdmin: true }, (tx) => [
-        tx`update academic_years set is_current=false where is_current`,
-        tx`
-          insert into academic_years(school_id, name, starts_on, ends_on, is_current)
-          select school.id, ${String(selectedYear["name"])}, source_year.starts_on,
-                 source_year.ends_on, false
-          from schools school
-          cross join lateral (
-            select starts_on, ends_on
-            from academic_years
-            where name=${String(selectedYear["name"])}
-            order by is_current desc
-            limit 1
-          ) source_year
-          where not exists (
-            select 1 from academic_years existing
-            where existing.school_id=school.id and existing.name=${String(selectedYear["name"])}
-          )
-          on conflict(school_id, name) do nothing
-        `,
-        tx`
-          update academic_years
-          set is_current=true
-          where name=${String(selectedYear["name"])}
-        `,
-      ]);
+      const schools = await withDatabaseContext(sql, { platformAdmin: true }, (tx) =>
+        tx`select id from schools order by id`,
+      );
+      await withDatabaseContext(sql, { platformAdmin: true }, (tx) =>
+        schools.flatMap((school) => {
+          const schoolId = String(school["id"]);
+          return [
+            tx`select set_config('app.school_id', ${schoolId}, true)`,
+            tx`update academic_years set is_current=false where school_id=${schoolId}::uuid and is_current`,
+            tx`
+              insert into academic_years(school_id, name, starts_on, ends_on, is_current)
+              values (
+                ${schoolId}::uuid, ${String(selectedYear["name"])},
+                ${isoDateValue(selectedYear["starts_on"])}::date,
+                ${isoDateValue(selectedYear["ends_on"])}::date, false
+              )
+              on conflict(school_id, name) do nothing
+            `,
+            tx`
+              update academic_years
+              set is_current=true
+              where school_id=${schoolId}::uuid and name=${String(selectedYear["name"])}
+            `,
+          ];
+        }),
+      );
       return json({ updated: true });
     }
 
@@ -8228,9 +8228,11 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
       const termId = typeof body["term_id"] === "string" ? body["term_id"] : "";
       let yearName: string;
       let termName: string;
+      let yearStartsOn: string;
+      let yearEndsOn: string;
       if (uuidOrNull(termId)) {
         const term = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
-          select year.name as year_name, term.name as term_name
+          select year.name as year_name, year.starts_on, year.ends_on, term.name as term_name
           from terms term
           join academic_years year
             on year.id=term.academic_year_id and year.school_id=term.school_id
@@ -8239,68 +8241,63 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
         if (!term[0]) return json({ error: "Term not found" }, 404);
         yearName = String(term[0]["year_name"]);
         termName = String(term[0]["term_name"]);
+        yearStartsOn = isoDateValue(term[0]["starts_on"]);
+        yearEndsOn = isoDateValue(term[0]["ends_on"]);
       } else {
         const yearId = typeof body["year_id"] === "string" ? body["year_id"] : "";
         const termNumber = Number(body["term_number"]);
         if (!uuidOrNull(yearId) || !Number.isInteger(termNumber) || termNumber < 1 || termNumber > 3)
           return badRequest("Choose a valid academic year and term");
         const year = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
-          select name from academic_years where id=${yearId}::uuid
+          select name, starts_on, ends_on from academic_years where id=${yearId}::uuid
         `);
         if (!year[0]) return json({ error: "Academic year not found" }, 404);
         yearName = String(year[0]["name"]);
         termName = `Term ${termNumber}`;
+        yearStartsOn = isoDateValue(year[0]["starts_on"]);
+        yearEndsOn = isoDateValue(year[0]["ends_on"]);
       }
-      await withDatabaseContext(sql, { platformAdmin: true }, (tx) => [
-        tx`update terms set is_active=false where is_active`,
-        tx`update academic_years set is_current=false where is_current`,
-        tx`
-          insert into academic_years(school_id, name, starts_on, ends_on, is_current)
-          select school.id, ${yearName}, source_year.starts_on, source_year.ends_on, false
-          from schools school
-          cross join lateral (
-            select starts_on, ends_on
-            from academic_years
-            where name=${yearName}
-            order by is_current desc
-            limit 1
-          ) source_year
-          where not exists (
-            select 1 from academic_years existing
-            where existing.school_id=school.id and existing.name=${yearName}
-          )
-          on conflict(school_id, name) do nothing
-        `,
-        tx`
-          insert into terms(
-            school_id, academic_year_id, name, starts_on, ends_on, is_active, dates_configured
-          )
-          select year.school_id, year.id, ${termName}, year.starts_on, year.ends_on, false, false
-          from academic_years year
-          join schools school on school.id=year.school_id
-          where year.name=${yearName}
-            and not exists (
-              select 1 from terms existing
-              where existing.school_id=year.school_id
-                and existing.academic_year_id=year.id
-                and existing.name=${termName}
-            )
-          on conflict(academic_year_id, name) do nothing
-        `,
-        tx`
-          update terms term
-          set is_active=true
-          from academic_years year
-          where year.id=term.academic_year_id and year.school_id=term.school_id
-            and year.name=${yearName}
-            and term.name=${termName}
-        `,
-        tx`
-          update academic_years
-          set is_current=true
-          where name=${yearName}
-        `,
-      ]);
+      const schools = await withDatabaseContext(sql, { platformAdmin: true }, (tx) =>
+        tx`select id from schools order by id`,
+      );
+      await withDatabaseContext(sql, { platformAdmin: true }, (tx) =>
+        schools.flatMap((school) => {
+          const schoolId = String(school["id"]);
+          return [
+            tx`select set_config('app.school_id', ${schoolId}, true)`,
+            tx`update terms set is_active=false where school_id=${schoolId}::uuid and is_active`,
+            tx`update academic_years set is_current=false where school_id=${schoolId}::uuid and is_current`,
+            tx`
+              insert into academic_years(school_id, name, starts_on, ends_on, is_current)
+              values (${schoolId}::uuid, ${yearName}, ${yearStartsOn}::date, ${yearEndsOn}::date, false)
+              on conflict(school_id, name) do nothing
+            `,
+            tx`
+              insert into terms(
+                school_id, academic_year_id, name, starts_on, ends_on, is_active, dates_configured
+              )
+              select ${schoolId}::uuid, year.id, ${termName}, year.starts_on, year.ends_on, false, false
+              from academic_years year
+              where year.school_id=${schoolId}::uuid and year.name=${yearName}
+              on conflict(academic_year_id, name) do nothing
+            `,
+            tx`
+              update terms term
+              set is_active=true
+              from academic_years year
+              where year.id=term.academic_year_id and year.school_id=term.school_id
+                and term.school_id=${schoolId}::uuid
+                and year.name=${yearName}
+                and term.name=${termName}
+            `,
+            tx`
+              update academic_years
+              set is_current=true
+              where school_id=${schoolId}::uuid and name=${yearName}
+            `,
+          ];
+        }),
+      );
       return json({ updated: true });
     }
 

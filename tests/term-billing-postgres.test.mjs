@@ -10,6 +10,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const migrationsDir = path.join(root, "database", "migrations");
 const schoolA = "10000000-0000-4000-8000-000000000001";
 const schoolB = "10000000-0000-4000-8000-000000000002";
+const schoolC = "10000000-0000-4000-8000-000000000003";
 const actor = "20000000-0000-4000-8000-000000000001";
 const studentA = "30000000-0000-4000-8000-000000000001";
 const studentB = "30000000-0000-4000-8000-000000000002";
@@ -479,4 +480,79 @@ test("keeps recorded charges and saved snapshots unchanged after editing and dea
     studentPromotion,
   ]);
   assert.equal(rerun.rows[0].inserted, 0);
+});
+
+test("activates a term for every current school under tenant RLS, including newly added schools", async () => {
+  await testDb.exec("begin");
+  try {
+    await addSchool(schoolC, "New Calendar Test", "new-calendar-test");
+    await query("set local role klasora_runtime");
+    await query("select set_config('app.school_id', '', true)");
+    await query("select set_config('app.platform_admin', 'true', true)");
+
+    const unrestrictedUpdate = await query(
+      "update terms set is_active=false where is_active returning id",
+    );
+    assert.equal(
+      unrestrictedUpdate.rows.length,
+      0,
+      "platform access alone must not write cross-school",
+    );
+
+    const template = await query(
+      "select name, starts_on::text, ends_on::text from academic_years where id=$1",
+      [yearA],
+    );
+    const schools = await query("select id from schools order by id");
+    assert.ok(schools.rows.some((school) => school.id === schoolC));
+
+    for (const { id } of schools.rows) {
+      await query("select set_config('app.school_id', $1, true)", [id]);
+      await query("update terms set is_active=false where school_id=$1 and is_active", [id]);
+      await query("update academic_years set is_current=false where school_id=$1 and is_current", [
+        id,
+      ]);
+      await query(
+        `insert into academic_years(school_id, name, starts_on, ends_on, is_current)
+         values ($1, $2, $3::date, $4::date, false)
+         on conflict(school_id, name) do nothing`,
+        [id, template.rows[0].name, template.rows[0].starts_on, template.rows[0].ends_on],
+      );
+      await query(
+        `insert into terms(
+           school_id, academic_year_id, name, starts_on, ends_on, is_active, dates_configured
+         )
+         select $1, year.id, 'Term 2', year.starts_on, year.ends_on, false, false
+         from academic_years year
+         where year.school_id=$1 and year.name=$2
+         on conflict(academic_year_id, name) do nothing`,
+        [id, template.rows[0].name],
+      );
+      await query(
+        `update terms term set is_active=true
+         from academic_years year
+         where year.id=term.academic_year_id and year.school_id=term.school_id
+           and term.school_id=$1 and year.name=$2 and term.name='Term 2'`,
+        [id, template.rows[0].name],
+      );
+      await query("update academic_years set is_current=true where school_id=$1 and name=$2", [
+        id,
+        template.rows[0].name,
+      ]);
+    }
+
+    const active = await query(
+      `select term.school_id, year.is_current, term.is_active
+       from terms term
+       join academic_years year
+         on year.id=term.academic_year_id and year.school_id=term.school_id
+       where term.name='Term 2' and year.name=$1
+       order by term.school_id`,
+      [template.rows[0].name],
+    );
+    assert.equal(active.rows.length, schools.rows.length);
+    assert.ok(active.rows.every((row) => row.is_active && row.is_current));
+  } finally {
+    await testDb.exec("rollback");
+  }
 });
