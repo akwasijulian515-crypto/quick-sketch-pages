@@ -535,7 +535,6 @@ function AcademicCalendar() {
   type CalendarYear = { id: string; name: string; starts_on: string; ends_on: string; is_current: boolean; terms: CalendarTerm[] };
   type CalendarSchool = { id: string; name: string; subdomain: string; years: CalendarYear[] };
   const [schools, setSchools] = useState<CalendarSchool[]>([]);
-  const [schoolId, setSchoolId] = useState("all");
   const [yearName, setYearName] = useState("");
   const [yearStart, setYearStart] = useState("");
   const [yearEnd, setYearEnd] = useState("");
@@ -583,12 +582,11 @@ function AcademicCalendar() {
     event.preventDefault();
     const saved = await runAction({
       action: "create_year",
-      school_id: schoolId,
       name: yearName.trim(),
       starts_on: yearStart,
       ends_on: yearEnd,
       is_current: false,
-    }, "Academic year added.");
+    }, "Academic year added for all schools.");
     if (saved) {
       setYearName("");
       setYearStart("");
@@ -604,7 +602,7 @@ function AcademicCalendar() {
       year_id: addingTerm.yearId,
       starts_on: termStart,
       ends_on: termEnd,
-    }, `Term ${addingTerm.nextTerm} added.`);
+    }, `Term ${addingTerm.nextTerm} added for all schools.`);
     if (saved) {
       setAddingTerm(null);
       setTermStart("");
@@ -612,14 +610,46 @@ function AcademicCalendar() {
     }
   }
 
+  function isYearActiveEverywhere(year: CalendarYear) {
+    const matches = schools.flatMap((school) =>
+      school.years.filter(
+        (candidate) =>
+          candidate.name === year.name &&
+          candidate.starts_on === year.starts_on &&
+          candidate.ends_on === year.ends_on,
+      ),
+    );
+    return matches.length === schools.length && matches.every((candidate) => candidate.is_current);
+  }
+
+  function isTermActiveEverywhere(year: CalendarYear, term: CalendarTerm) {
+    const matches = schools.flatMap((school) =>
+      school.years
+        .filter(
+          (candidate) =>
+            candidate.name === year.name &&
+            candidate.starts_on === year.starts_on &&
+            candidate.ends_on === year.ends_on,
+        )
+        .flatMap((candidate) =>
+          candidate.terms.filter(
+            (item) =>
+              item.name === term.name &&
+              item.starts_on === term.starts_on &&
+              item.ends_on === term.ends_on,
+          ),
+        ),
+    );
+    return matches.length === schools.length && matches.every((candidate) => candidate.is_active);
+  }
+
   return <div className="p-5">
     {(error || notice) && <p role="status" className={cn("mb-4 rounded-md border px-4 py-3 text-sm", error ? "border-destructive/20 bg-destructive/5 text-destructive" : "border-emerald-500/20 bg-emerald-500/5 text-emerald-700")}>{error || notice}</p>}
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(280px,360px)]">
       <div className="rounded-lg border border-border p-4">
-        <h2 className="font-display text-lg font-bold">Add academic year</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Create a year for one school or all schools. Add its three term date ranges below; existing school calendars won’t be overwritten.</p>
+        <h2 className="font-display text-lg font-bold">Shared academic calendar</h2>
+        <p className="mt-1 text-sm text-muted-foreground">Academic years and terms are added to every school. New schools inherit the shared calendar. Setting an active year or term applies it across all schools.</p>
         <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={(event) => void createYear(event)}>
-          <Field label="School"><select className="input" value={schoolId} onChange={(event) => setSchoolId(event.target.value)}><option value="all">All schools</option>{schools.map((school) => <option key={school.id} value={school.id}>{school.name}</option>)}</select></Field>
           <Field label="Academic year"><input className="input" required minLength={2} value={yearName} onChange={(event) => setYearName(event.target.value)} placeholder="2027/2028" /></Field>
           <Field label="Academic year starts"><input className="input" required type="date" value={yearStart} onChange={(event) => setYearStart(event.target.value)} /></Field>
           <Field label="Academic year ends"><input className="input" required type="date" value={yearEnd} onChange={(event) => setYearEnd(event.target.value)} /></Field>
@@ -637,13 +667,13 @@ function AcademicCalendar() {
                 <div key={year.id} className="mt-3">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-sm font-medium">{year.name}{year.is_current && " · Active year"}</p>
-                    <Button size="sm" variant="ghost" disabled={saving || year.is_current} onClick={() => void runAction({ action: "set_active_year", year_id: year.id }, "Active academic year updated.")}>{year.is_current ? "Active year" : "Set active year"}</Button>
+                    <Button size="sm" variant="ghost" disabled={saving || isYearActiveEverywhere(year)} onClick={() => void runAction({ action: "set_active_year", year_id: year.id }, "Active academic year updated for all schools.")}>{isYearActiveEverywhere(year) ? "Active for all schools" : "Set active for all schools"}</Button>
                   </div>
                   <ul className="mt-2 space-y-2">
                     {year.terms.map((term) => (
                       <li key={term.id} className="flex items-center justify-between gap-2 text-xs">
                         <span>{term.name} · {term.starts_on} to {term.ends_on}</span>
-                        <Button size="sm" variant="outline" disabled={saving || term.is_active} onClick={() => void runAction({ action: "set_active_term", term_id: term.id }, "Active term updated for this school.")}>{term.is_active ? "Active term" : "Set active term"}</Button>
+                        <Button size="sm" variant="outline" disabled={saving || isTermActiveEverywhere(year, term)} onClick={() => void runAction({ action: "set_active_term", term_id: term.id }, "Active term updated for all schools.")}>{isTermActiveEverywhere(year, term) ? "Active for all schools" : "Set active for all schools"}</Button>
                       </li>
                     ))}
                   </ul>
