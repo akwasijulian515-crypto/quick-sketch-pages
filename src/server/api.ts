@@ -8119,14 +8119,14 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
         ]),
       );
     } catch (error) {
+      const errorMessage = String(error);
       if (
-        error instanceof Error &&
         /records changed|already reconciled|resolve missing periods|opening adjustment|confirmed bill period|does not match the accepted balance/i.test(
-          error.message,
+          errorMessage,
         )
       )
         return json(
-          { error: `The batch was rolled back without reconciling accounts: ${error.message}` },
+          { error: `The batch was rolled back without reconciling accounts: ${errorMessage}` },
           409,
         );
       throw error;
