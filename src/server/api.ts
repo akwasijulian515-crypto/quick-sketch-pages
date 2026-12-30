@@ -10,6 +10,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { createTransport } from "nodemailer";
 import { retiredBillingResponse } from "../lib/billing-retirement";
 import { createSchoolDataArchive } from "../lib/school-data-archive";
+import { handleTermBillingApi, sharedPortalBalance, termBillingEnabled } from "./term-billing";
 
 type SchoolRecord = {
   id: string;
@@ -1951,6 +1952,11 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
     "/api/school/term-billing/generate": { POST: ["school_admin", "finance"] },
     "/api/school/admission-fees/preview": { POST: ["school_admin", "finance"] },
     "/api/school/admission-fees/generate": { POST: ["school_admin", "finance"] },
+    "/api/school/term-charges/status": { GET: ["school_admin", "finance"] },
+    "/api/school/term-charges/start": { POST: ["school_admin", "finance"] },
+    "/api/school/term-bill-snapshots": { GET: ["school_admin", "finance"] },
+    "/api/school/term-bill-snapshots/preview": { POST: ["school_admin", "finance"] },
+    "/api/school/term-bill-snapshots/generate": { POST: ["school_admin", "finance"] },
     "/api/school/payments": { GET: ["school_admin", "finance"], POST: ["school_admin", "finance"] },
     "/api/school/other-payments": {
       GET: ["school_admin", "finance"],
@@ -2043,6 +2049,8 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
     const retiredBilling = retiredBillingResponse(url.pathname);
     if (retiredBilling) return retiredBilling;
     const sql = database(env);
+    const termBilling = await handleTermBillingApi(request, env, sql, school);
+    if (termBilling) return termBilling;
 
     if (url.pathname === "/api/school/holidays") {
       if (request.method === "GET") {
@@ -2893,6 +2901,13 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
               from child_data
             `,
           );
+          if (termBillingEnabled(env) && Array.isArray(rows[0]?.["children"])) {
+            for (const child of rows[0]["children"] as Record<string, unknown>[]) {
+              const balance = await sharedPortalBalance(sql, school.schoolId, String(child["id"]));
+              Object.assign(child, balance);
+              if (Array.isArray(child["published_reports"])) for (const report of child["published_reports"] as Record<string, unknown>[]) report["term_balance_due"] = balance.balance_due;
+            }
+          }
           return json({
             portal: "parent",
             children: rows[0]?.["children"] ?? [],
@@ -3005,6 +3020,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
             },
             404,
           );
+        if (termBillingEnabled(env)) Object.assign(rows[0], await sharedPortalBalance(sql, school.schoolId, String(rows[0]["student_id"])));
         return json({ portal: "student", student: rows[0] });
       }
 
@@ -4669,7 +4685,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
         return badRequest("A JSON request body is required");
       const body = payload as Record<string, unknown>;
       const action = body["action"];
-      const reason = typeof body["reason"] === "string" ? body["reason"].trim() : "";
+      const reason = typeof body["reason"] === "string" ? String(body["reason"]).trim() : "";
       if (action !== "approve" && action !== "reject")
         return badRequest("Choose approve or reject");
       if (action === "reject" && (reason.length < 3 || reason.length > 500)) {
@@ -6372,43 +6388,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
     if (url.pathname === "/api/school/academic-periods") {
       if (request.method === "POST") {
         return json({ error: "Only the Super Admin can create or remove academic years and terms." }, 403);
-        const payload: unknown = await request.json().catch(() => null);
-        if (!payload || typeof payload !== "object")
-          return badRequest("A JSON request body is required");
-        const body = payload as Record<string, unknown>;
-        const name = typeof body["name"] === "string" ? body["name"].trim() : "";
-        const startsOn = typeof body["starts_on"] === "string" ? body["starts_on"] : "";
-        const endsOn = typeof body["ends_on"] === "string" ? body["ends_on"] : "";
-        const isCurrent = body["is_current"] === true;
-        if (name.length < 2 || name.length > 80)
-          return badRequest("Academic year name must be 2–80 characters");
-        if (!validIsoDate(startsOn) || !validIsoDate(endsOn) || startsOn >= endsOn) {
-          return badRequest("Enter valid academic year start and end dates");
-        }
-        const rows = await withDatabaseContext(sql, { schoolId: school.schoolId }, (tx) => [
-          tx`select pg_advisory_xact_lock(hashtext(${school.schoolId}), hashtext('academic_year_current'))`,
-          tx`
-            update academic_years set is_current = false
-            where school_id = ${school.schoolId}::uuid and is_current and ${isCurrent}
-              and not exists (
-                select 1 from academic_years
-                where school_id = ${school.schoolId}::uuid and name = ${name}
-              )
-          `,
-          tx`
-            insert into academic_years (school_id, name, starts_on, ends_on, is_current)
-            select ${school.schoolId}::uuid, ${name}, ${startsOn}::date, ${endsOn}::date, ${isCurrent}
-            where not exists (
-              select 1 from academic_years
-              where school_id = ${school.schoolId}::uuid and name = ${name}
-            )
-            on conflict (school_id, name) do nothing
-            returning id, name, starts_on, ends_on, is_current
-          `,
-        ]);
-        if (!rows[0])
-          return json({ error: "Academic year already exists or could not be created" }, 409);
-        return json({ academic_year: rows[0] }, 201);
+
       }
 
       const rows = await withDatabaseContext(
@@ -6626,62 +6606,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
 
     if (url.pathname === "/api/school/terms" && request.method === "POST") {
       return json({ error: "Only the Super Admin can create or remove academic terms." }, 403);
-      const payload: unknown = await request.json().catch(() => null);
-      if (!payload || typeof payload !== "object")
-        return badRequest("A JSON request body is required");
-      const body = payload as Record<string, unknown>;
-      const academicYearId = body["academic_year_id"];
-      const name = typeof body["name"] === "string" ? body["name"].trim() : "";
-      const startsOn = typeof body["starts_on"] === "string" ? body["starts_on"] : "";
-      const endsOn = typeof body["ends_on"] === "string" ? body["ends_on"] : "";
-      if (!uuidOrNull(academicYearId) || !academicYearId)
-        return badRequest("Choose a valid academic year");
-      if (name.length < 2 || name.length > 80)
-        return badRequest("Term name must be 2–80 characters");
-      if (!validIsoDate(startsOn) || !validIsoDate(endsOn) || startsOn >= endsOn) {
-        return badRequest("Enter valid term start and end dates");
-      }
-      const rows = await withDatabaseContext(
-        sql,
-        { schoolId: school.schoolId },
-        (tx) =>
-          tx`
-          with selected_year as materialized (
-            select id, school_id, starts_on, ends_on
-            from academic_years
-            where id = ${academicYearId}::uuid and school_id = ${school.schoolId}::uuid
-            for update
-          ),
-          existing as materialized (
-            select count(*)::int as term_count, max(t.ends_on) as latest_end
-            from terms t
-            join selected_year ay on ay.id = t.academic_year_id and ay.school_id = t.school_id
-          )
-          insert into terms (school_id, academic_year_id, name, starts_on, ends_on)
-          select ay.school_id, ay.id, ${name}, ${startsOn}::date, ${endsOn}::date
-          from selected_year ay cross join existing
-          where existing.term_count < 3
-            and ${startsOn}::date >= ay.starts_on
-            and ${endsOn}::date <= ay.ends_on
-            and ${startsOn}::date > coalesce(existing.latest_end, ay.starts_on - 1)
-            and not exists (
-              select 1 from terms other
-              where other.school_id = ay.school_id and other.academic_year_id = ay.id
-                and (lower(other.name) = lower(${name})
-                  or (other.starts_on < ${endsOn}::date and other.ends_on > ${startsOn}::date))
-            )
-          returning id, academic_year_id, name, starts_on, ends_on
-        `,
-      );
-      if (!rows[0])
-        return json(
-          {
-            error:
-              "Academic year must have no more than three terms. Add each term in date order, with a unique name and dates inside the academic year.",
-          },
-          409,
-        );
-      return json({ term: rows[0] }, 201);
+
     }
 
     if (url.pathname === "/api/school/team") {
@@ -8156,8 +8081,8 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
       return badRequest("A JSON request body is required");
     const body = payload as Record<string, unknown>;
     const expectedFingerprint =
-      typeof body["fingerprint"] === "string" ? body["fingerprint"].trim() : "";
-    const reason = typeof body["reason"] === "string" ? body["reason"].trim() : "";
+      typeof body["fingerprint"] === "string" ? String(body["fingerprint"]).trim() : "";
+    const reason = typeof body["reason"] === "string" ? String(body["reason"]).trim() : "";
     if (!/^[0-9a-f]{64}$/i.test(expectedFingerprint))
       return badRequest("Refresh the preview before reconciling");
     if (reason.length < 3 || reason.length > 500)

@@ -6,6 +6,7 @@ import {
 } from "@neondatabase/serverless";
 
 export type RuntimeEnv = {
+  TERM_BILLING_V2_ENABLED?: string | undefined;
   DATABASE_URL?: string | undefined;
   PLATFORM_ADMIN_TOKEN?: string | undefined;
   ROOT_DOMAIN?: string | undefined;
@@ -33,6 +34,7 @@ export function resolveRuntimeEnv(env: RuntimeEnv): RuntimeEnv {
   }
   const nodeEnv = typeof process === "undefined" ? undefined : process.env;
   return {
+    TERM_BILLING_V2_ENABLED: env.TERM_BILLING_V2_ENABLED ?? nodeEnv?.['TERM_BILLING_V2_ENABLED'],
     DATABASE_URL: env.DATABASE_URL ?? nodeEnv?.["DATABASE_URL"],
     PLATFORM_ADMIN_TOKEN: env.PLATFORM_ADMIN_TOKEN || nodeEnv?.["PLATFORM_ADMIN_TOKEN"],
     ROOT_DOMAIN: env.ROOT_DOMAIN ?? nodeEnv?.["ROOT_DOMAIN"],
