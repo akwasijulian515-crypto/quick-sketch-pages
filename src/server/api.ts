@@ -2046,264 +2046,6 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
       return json({ holiday: rows[0] });
     }
 
-    if (url.pathname === "/api/school/term-billing/archive") {
-      // Historical snapshots are read-only. Never treat these amounts as live balances.
-      const rows = await withDatabaseContext(
-        sql,
-        { schoolId: school.schoolId },
-        (tx) => tx`
-          select snapshot.id, snapshot.created_at,
-                 student.first_name || ' ' || student.last_name as student_name,
-                 student.admission_number, class.name as class_name,
-                 term.name as term_name, year.name as academic_year_name,
-                 snapshot.bill_type,
-                 coalesce(snapshot.line_items->>'currency', 'GHS') as currency,
-                 snapshot.total_amount_due as historical_total
-          from term_bill_snapshots snapshot
-          join students student on student.id = snapshot.student_id
-            and student.school_id = snapshot.school_id
-          join classes class on class.id = snapshot.target_class_id
-            and class.school_id = snapshot.school_id
-          join terms term on term.id = snapshot.target_term_id
-            and term.school_id = snapshot.school_id
-          join academic_years year on year.id = term.academic_year_id
-            and year.school_id = snapshot.school_id
-          where snapshot.school_id = ${school.schoolId}::uuid
-          order by snapshot.created_at desc, snapshot.id
-          limit 100
-        `,
-      );
-      return json({ bills: rows, status: "legacy_read_only", limit: 100 });
-    }
-
-    if (url.pathname === "/api/school/term-billing/live" && request.method === "GET") {
-      const requestedTermId = url.searchParams.get("term_id");
-      const includeAll = url.searchParams.get("all") === "true";
-      if (requestedTermId !== null && !uuidOrNull(requestedTermId)) {
-        return badRequest("Invalid term ID");
-      }
-      if (includeAll && !requestedTermId) {
-        return badRequest("Choose a term for bulk bill printing");
-      }
-      const terms = await withDatabaseContext(
-        sql,
-        { schoolId: school.schoolId },
-        (tx) => tx`
-          select bill.term_id, bill.term_name, bill.academic_year_name,
-                 min(bill.starts_on) as starts_on, count(*)::int as bill_count,
-                 source.attendance_register_closed_at,
-                 next_term.id as next_term_id, next_term.name as next_term_name,
-                 next_year.name as next_academic_year_name
-          from live_bill_totals bill
-          join terms source on source.id = bill.term_id and source.school_id = bill.school_id
-          left join lateral (
-            select term.id, term.name, term.academic_year_id
-            from terms term
-            where term.school_id = source.school_id and term.starts_on > source.starts_on
-            order by term.starts_on
-            limit 1
-          ) next_term on true
-          left join academic_years next_year on next_year.id = next_term.academic_year_id
-            and next_year.school_id = bill.school_id
-          where bill.school_id = ${school.schoolId}::uuid
-          group by bill.term_id, bill.term_name, bill.academic_year_name,
-                   source.attendance_register_closed_at, next_term.id, next_term.name,
-                   next_year.name
-          order by min(bill.starts_on) desc, bill.term_name
-        `,
-      );
-      const rows = await withDatabaseContext(
-        sql,
-        { schoolId: school.schoolId },
-        (tx) => tx`
-          select bill.id, bill.term_id, bill.starts_on, bill.due_on,
-                 bill.bill_number, school.name as school_name,
-                 student.first_name || ' ' || student.last_name as student_name,
-                 student.admission_number, bill.class_name, bill.term_name,
-                 bill.academic_year_name, bill.tuition, bill.credit,
-                 bill.arrears, bill.total_due, bill.amount_paid, bill.balance,
-                 coalesce(items.line_items, '[]'::jsonb) as items
-          from live_bill_totals bill
-          join students student on student.id = bill.student_id
-            and student.school_id = bill.school_id
-          join schools school on school.id = bill.school_id
-          left join lateral (
-            select jsonb_agg(
-              jsonb_build_object('description', item.description, 'amount', item.amount)
-              order by item.description, item.id
-            ) as line_items
-            from live_bill_items item
-            where item.school_id = bill.school_id and item.bill_id = bill.id
-          ) items on true
-          where bill.school_id = ${school.schoolId}::uuid
-            and (${requestedTermId}::uuid is null or bill.term_id = ${requestedTermId}::uuid)
-          order by bill.starts_on desc, bill.created_at desc, bill.id
-          limit ${includeAll ? 2147483647 : 100}
-        `,
-      );
-      return json({
-        bills: rows,
-        terms,
-        status: "live",
-        limit: includeAll ? null : 100,
-      });
-    }
-
-    if (url.pathname === "/api/school/term-billing/live-generate" && request.method === "POST") {
-      const payload: unknown = await request.json().catch(() => null);
-      if (!payload || typeof payload !== "object") {
-        return badRequest("Choose a source term");
-      }
-      const sourceTermId = (payload as Record<string, unknown>)["source_term_id"];
-      if (typeof sourceTermId !== "string" || !uuidOrNull(sourceTermId)) {
-        return badRequest("Choose a valid source term");
-      }
-
-      const periods = await withDatabaseContext(
-        sql,
-        { schoolId: school.schoolId },
-        (tx) => tx`
-          select source.id as source_term_id, source.name as source_term_name,
-                 source.academic_year_id as source_academic_year_id,
-                 source.attendance_register_closed_at,
-                 target.id as target_term_id, target.name as target_term_name,
-                 target.academic_year_id as target_academic_year_id,
-                 target.is_closed as target_is_closed, target_year.name as target_academic_year_name
-          from terms source
-          left join lateral (
-            select term.id, term.name, term.academic_year_id, term.is_closed
-            from terms term
-            where term.school_id = source.school_id and term.starts_on > source.starts_on
-            order by term.starts_on
-            limit 1
-          ) target on true
-          left join academic_years target_year on target_year.id = target.academic_year_id
-            and target_year.school_id = source.school_id
-          where source.school_id = ${school.schoolId}::uuid
-            and source.id = ${sourceTermId}::uuid
-        `,
-      );
-      const period = periods[0];
-      if (!period) return json({ error: "Source term not found" }, 404);
-      if (!period["attendance_register_closed_at"]) {
-        return json({ error: "Close this term's attendance register before generating the next term's bills" }, 409);
-      }
-      if (!period["target_term_id"]) {
-        return json({ error: "There is no later term to generate bills for" }, 409);
-      }
-      if (period["target_is_closed"] === true) {
-        return json({ error: "The next term is already closed" }, 409);
-      }
-      const sourceTermNumber = String(period["source_term_name"]).match(/[123]/)?.[0];
-      const targetTermNumber = String(period["target_term_name"]).match(/[123]/)?.[0];
-      const sameAcademicYear =
-        period["source_academic_year_id"] === period["target_academic_year_id"];
-      const validNextTerm = sameAcademicYear
-        ? Number(targetTermNumber) === Number(sourceTermNumber) + 1
-        : sourceTermNumber === "3" && targetTermNumber === "1";
-      if (!validNextTerm) {
-        return json({ error: "Set up the next term in the correct academic-year sequence first" }, 409);
-      }
-
-      const initializationRows = await withDatabaseContext(
-        sql,
-        { schoolId: school.schoolId },
-        (tx) => tx`
-          with source as (
-            select academic_year_id from terms
-            where school_id = ${school.schoolId}::uuid and id = ${sourceTermId}::uuid
-          ), roster as (
-            select student.id as student_id
-            from students student
-            cross join source
-            where student.school_id = ${school.schoolId}::uuid and student.active
-              and exists (
-                select 1
-                from class_enrollments enrollment
-                join classes class on class.id = enrollment.class_id
-                  and class.school_id = enrollment.school_id
-                where enrollment.school_id = student.school_id
-                  and enrollment.student_id = student.id
-                  and class.academic_year_id = source.academic_year_id
-              )
-          )
-          select 0::int as initialized_count,
-                 0::int as setup_issue_count
-        `,
-      );
-      if (Number(initializationRows[0]?.["setup_issue_count"] ?? 0) > 0) {
-        return json({
-          error: "Some learner accounts have existing records that need reconciliation before billing",
-        }, 409);
-      }
-
-      const rows = await withDatabaseContext(
-        sql,
-        { schoolId: school.schoolId },
-        (tx) => tx`
-          with roster as (
-            select student.id as student_id
-            from students student
-            where student.school_id = ${school.schoolId}::uuid and student.active
-          ), plans as materialized (
-            select roster.student_id, preview.blocker, preview.fingerprint
-            from roster
-            cross join lateral live_generation_preview(
-              ${school.schoolId}::uuid, ${sourceTermId}::uuid, ${period["target_term_id"]}::uuid,
-              null, roster.student_id, false
-            ) preview
-          ), generated as materialized (
-            select plan.student_id,
-                   live_generate(
-                     ${school.schoolId}::uuid, ${sourceTermId}::uuid,
-                     ${period["target_term_id"]}::uuid, plan.student_id,
-                     plan.fingerprint, ${school.userId}::uuid, false
-                   ) as bill_id
-            from plans plan
-            where plan.blocker is null
-              and not exists (
-                select 1 from plans unresolved
-                where unresolved.blocker is not null
-                  and unresolved.blocker <> 'Bill already exists'
-              )
-          )
-          select (select count(*)::int from generated) as generated_count,
-                 (select count(*)::int from plans where blocker = 'Bill already exists') as existing_count,
-                 (select count(*)::int from plans
-                   where blocker is not null and blocker <> 'Bill already exists') as setup_issue_count,
-                 coalesce((
-                   select string_agg(issue.blocker || ' (' || issue.count || ')', ', ')
-                   from (
-                     select blocker, count(*)::int as count
-                     from plans
-                     where blocker is not null and blocker <> 'Bill already exists'
-                     group by blocker
-                   ) issue
-                 ), '') as issue_summary
-        `,
-      );
-      const result = rows[0];
-      if (!result) throw new Error("Term bill generation did not return a result");
-      if (Number(result["setup_issue_count"] ?? 0) > 0) {
-        return json({
-          error: `No bills were generated. ${result["issue_summary"] ?? "Billing setup needs attention"}`,
-        }, 409);
-      }
-      return json({
-        source_term: {
-          id: period["source_term_id"],
-          name: period["source_term_name"],
-        },
-        target_term: {
-          id: period["target_term_id"],
-          name: period["target_term_name"],
-          academic_year_name: period["target_academic_year_name"],
-        },
-        generated_count: Number(result["generated_count"] ?? 0),
-        already_generated_count: Number(result["existing_count"] ?? 0),
-      });
-    }
-
     if (url.pathname === "/api/school/workflow-settings") {
       if (request.method === "GET") {
         const rows = await withDatabaseContext(
@@ -2944,14 +2686,15 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
               tx`
               with linked_children as materialized (
                 select st.id, st.first_name, st.last_name, st.admission_number,
-                       c.name as class_name, t.id as term_id, t.name as term_name,
+                       c.id as class_id, c.academic_year_id, c.name as class_name,
+                       t.id as term_id, t.name as term_name,
                        t.academic_year_name,
                        t.starts_on as term_starts_on, t.ends_on as term_ends_on
                 from guardians g
                 join student_guardians sg on sg.guardian_id = g.id and sg.school_id = g.school_id
                 join students st on st.id = sg.student_id and st.school_id = sg.school_id
                 left join lateral (
-                  select c.name, c.academic_year_id
+                  select c.id, c.name, c.academic_year_id
                   from class_enrollments e
                   join classes c on c.id = e.class_id and c.school_id = e.school_id
                   where e.school_id = st.school_id and e.student_id = st.id and e.ends_on is null
@@ -2989,14 +2732,18 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
                        where h.school_id = ${school.schoolId}::uuid
                          and h.holiday_date = school_day.day::date
                      )) as attendance_total,
-                  (select greatest(coalesce(sum(i.amount_due - coalesce(paid.paid_amount, 0) - coalesce(paid.pending_amount, 0)), 0), 0)::numeric(12,2)
-                   from invoices i
+                  (select greatest(coalesce(sum(f.amount - coalesce(paid.paid_amount, 0) - coalesce(paid.pending_amount, 0)), 0), 0)::numeric(12,2)
+                   from class_fees f
                    left join lateral (
                      select sum(p.amount) filter (where p.status = 'verified') as paid_amount,
                             sum(p.amount) filter (where p.status in ('pending', 'initiated')) as pending_amount
-                     from payments p where p.school_id = i.school_id and p.invoice_id = i.id
+                     from payments p where p.school_id = f.school_id and p.fee_id = f.id
+                       and p.student_id = lc.id
                    ) paid on true
-                   where i.school_id = ${school.schoolId}::uuid and i.student_id = lc.id and i.status <> 'void') as balance_due,
+                   where f.school_id = ${school.schoolId}::uuid and f.class_id = lc.class_id
+                     and f.academic_year_id = lc.academic_year_id and f.is_active
+                     and f.fee_type not in ('daily', 'daily_feeding')
+                     and (f.term_id is null or f.term_id = lc.term_id)) as balance_due,
                   (select count(*)::int from subject_term_marks m
                    where m.school_id = ${school.schoolId}::uuid and m.student_id = lc.id
                      and lc.term_id is not null and m.term_id = lc.term_id
@@ -3027,16 +2774,28 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
                     'headteacher_remark', r.headteacher_remark,
                     'bill_slip', null::jsonb,
                     'term_balance_due', coalesce((
-                      select greatest(sum(i.amount_due - coalesce(paid.paid_amount, 0)), 0)::numeric(12,2)
-                      from invoices i
-                      join class_fees cf on cf.id = i.class_fee_id and cf.school_id = i.school_id
+                      select greatest(sum(f.amount - coalesce(paid.paid_amount, 0)), 0)::numeric(12,2)
+                      from class_fees f
                       left join lateral (
                         select sum(p.amount) filter (where p.status = 'verified') as paid_amount
                         from payments p
-                        where p.school_id = i.school_id and p.invoice_id = i.id
+                        where p.school_id = f.school_id and p.fee_id = f.id
+                          and p.student_id = r.student_id
                       ) paid on true
-                      where i.school_id = r.school_id and i.student_id = r.student_id
-                        and i.status <> 'void' and cf.term_id = r.term_id
+                      where f.school_id = r.school_id and f.term_id = r.term_id
+                        and f.is_active and f.fee_type in ('tuition', 'pta')
+                        and exists (
+                          select 1
+                          from class_enrollments enrollment
+                          join classes enrolled_class on enrolled_class.id = enrollment.class_id
+                            and enrolled_class.school_id = enrollment.school_id
+                          where enrollment.school_id = r.school_id
+                            and enrollment.student_id = r.student_id
+                            and enrolled_class.id = f.class_id
+                            and enrolled_class.academic_year_id = t.academic_year_id
+                            and enrollment.starts_on <= t.ends_on
+                            and (enrollment.ends_on is null or enrollment.ends_on >= t.starts_on)
+                        )
                     ), 0),
                     'items', coalesce((
                       select jsonb_agg(jsonb_build_object(
@@ -3110,7 +2869,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
             from selected_student st
             left join selected_term term on true
             left join lateral (
-              select c.name as class_name, c.id as class_id
+              select c.name as class_name, c.id as class_id, c.academic_year_id
               from class_enrollments e join classes c on c.id = e.class_id and c.school_id = e.school_id
               where e.school_id = ${school.schoolId}::uuid and e.student_id = st.id and e.ends_on is null
               order by e.starts_on desc limit 1
@@ -3140,15 +2899,20 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
                 )
             ) attendance on true
             left join lateral (
-              select greatest(sum(i.amount_due - coalesce(paid.paid_amount, 0) - coalesce(paid.pending_amount, 0)), 0)::numeric(12,2) as balance_due,
-                     max(i.currency) as currency
-              from invoices i
+              select greatest(sum(f.amount - coalesce(paid.paid_amount, 0) - coalesce(paid.pending_amount, 0)), 0)::numeric(12,2) as balance_due,
+                     max(f.currency) as currency
+              from class_fees f
               left join lateral (
                 select sum(p.amount) filter (where p.status = 'verified') as paid_amount,
                        sum(p.amount) filter (where p.status in ('pending', 'initiated')) as pending_amount
-                from payments p where p.school_id = i.school_id and p.invoice_id = i.id
+                from payments p where p.school_id = f.school_id and p.fee_id = f.id
+                  and p.student_id = st.id
               ) paid on true
-              where i.school_id = ${school.schoolId}::uuid and i.student_id = st.id and i.status <> 'void'
+              where f.school_id = ${school.schoolId}::uuid
+                and f.class_id = class_info.class_id
+                and f.academic_year_id = class_info.academic_year_id and f.is_active
+                and f.fee_type not in ('daily', 'daily_feeding')
+                and (f.term_id is null or f.term_id = term.id)
             ) fees on true
             left join lateral (
               select jsonb_agg(jsonb_build_object(
@@ -4874,7 +4638,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
                 recorded_by_user_id is distinct from ${school.userId}::uuid
                 or (${school.role === "school_admin" && action === "approve"} and category = 'school_fee')
               )
-            returning id, school_id, invoice_id, status, amount
+            returning id, school_id, status
           ),
           audit_event as (
             insert into payment_review_events
@@ -4883,25 +4647,6 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
                    ${school.userId}::uuid, ${action === "reject" ? reason : null}
             from reviewed
             returning payment_id
-          ),
-          invoice_update as (
-            update invoices i
-            set status = case
-                  when verified.total >= i.amount_due then 'paid'::invoice_status
-                  when verified.total > 0 then 'part_paid'::invoice_status
-                  else 'issued'::invoice_status
-                end,
-                updated_at = now()
-            from (
-              select i.id, coalesce(sum(p.amount), 0) + r.amount as total
-              from invoices i
-              join reviewed r on r.invoice_id = i.id and r.status = 'verified'
-              left join payments p on p.school_id = i.school_id and p.invoice_id = i.id
-                and p.status = 'verified' and p.id <> r.id
-              group by i.id, r.amount
-            ) verified
-            where i.id = verified.id
-            returning i.id
           )
           select id, status from reviewed
         `,
@@ -4934,9 +4679,10 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
                  balance.balance_due
           from payments p
           join students st on st.id = p.student_id and st.school_id = p.school_id
-          join invoices i on i.id = p.invoice_id and i.school_id = p.school_id
-          join class_fees f on f.id = i.class_fee_id and f.school_id = i.school_id
-          join classes c on c.id = f.class_id and c.school_id = f.school_id
+          left join invoices i on i.id = p.invoice_id and i.school_id = p.school_id
+          left join class_fees f on f.id = coalesce(p.fee_id, i.class_fee_id)
+            and f.school_id = p.school_id
+          left join classes c on c.id = f.class_id and c.school_id = f.school_id
           left join users recorded on recorded.id = p.recorded_by_user_id
           left join users reviewer on reviewer.id = p.reviewed_by_user_id
           left join lateral (
@@ -4947,11 +4693,13 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
             limit 1
           ) event on true
           left join lateral (
-            select greatest(i.amount_due
+            select greatest(coalesce(f.amount, 0)
               - coalesce(sum(all_payments.amount) filter (where all_payments.status = 'verified'), 0)
               - coalesce(sum(all_payments.amount) filter (where all_payments.status = 'pending'), 0), 0) as balance_due
             from payments all_payments
-            where all_payments.school_id = p.school_id and all_payments.invoice_id = i.id
+            where all_payments.school_id = p.school_id
+              and all_payments.student_id = p.student_id
+              and all_payments.fee_id = coalesce(p.fee_id, i.class_fee_id)
           ) balance on true
           where p.school_id = ${school.schoolId}::uuid
             and p.category in ('school_fee', 'examination_fee', 'other')
@@ -4981,80 +4729,66 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
         return badRequest("Choose a valid payment method");
       }
 
-      const invoiceNumber = `OFI-${crypto.randomUUID().replaceAll("-", "").slice(0, 12).toUpperCase()}`;
       const receiptNumber = `OF-${crypto.randomUUID().replaceAll("-", "").slice(0, 12).toUpperCase()}`;
-      const rows = await withDatabaseContext(sql, { schoolId: school.schoolId }, (tx) => [
-        tx`
-          insert into invoices
-            (school_id, student_id, class_fee_id, invoice_number, description,
-             amount_due, base_amount_due, currency, status)
-          select f.school_id, ${studentId}::uuid, f.id, ${invoiceNumber},
-                 f.description, f.amount, f.amount, f.currency, 'issued'
+      const rows = await withDatabaseContext(sql, { schoolId: school.schoolId }, (tx) => tx`
+        with locked_student as materialized (
+          select st.id
+          from students st
+          join class_enrollments enrollment on enrollment.school_id = st.school_id
+            and enrollment.student_id = st.id and enrollment.ends_on is null
+            and enrollment.starts_on <= current_date
+          join classes c on c.school_id = enrollment.school_id and c.id = enrollment.class_id
+          join class_fees f on f.school_id = c.school_id and f.class_id = c.id
+            and f.academic_year_id = c.academic_year_id
+          where st.school_id = ${school.schoolId}::uuid and st.id = ${studentId}::uuid
+            and st.active and f.id = ${feeId}::uuid and f.is_active and f.fee_type in ('exam', 'other')
+          for update of st
+        ),
+        fee as (
+          select f.id, f.school_id, f.class_id, f.description, f.amount, f.currency, f.fee_type,
+                 st.id as student_id, st.first_name, st.last_name, st.admission_number,
+                 c.name as class_name
           from class_fees f
-          join classes c on c.id = f.class_id and c.school_id = f.school_id
-          join class_enrollments e on e.class_id = c.id and e.school_id = c.school_id
-            and e.student_id = ${studentId}::uuid and e.starts_on <= current_date and e.ends_on is null
-          join students st on st.id = e.student_id and st.school_id = e.school_id and st.active
+          join classes c on c.school_id = f.school_id and c.id = f.class_id
+          join locked_student locked on true
+          join students st on st.id = locked.id and st.school_id = f.school_id
           where f.school_id = ${school.schoolId}::uuid and f.id = ${feeId}::uuid
             and f.is_active and f.fee_type in ('exam', 'other')
-            and c.academic_year_id = f.academic_year_id
-          on conflict (school_id, student_id, class_fee_id) where class_fee_id is not null do nothing
-        `,
-        tx`
-          select i.id, i.amount_due, i.currency, f.fee_type
-          from invoices i
-          join class_fees f on f.id = i.class_fee_id and f.school_id = i.school_id
-          where i.school_id = ${school.schoolId}::uuid and i.student_id = ${studentId}::uuid
-            and i.class_fee_id = ${feeId}::uuid and i.status <> 'void'
-            and f.is_active and f.fee_type in ('exam', 'other')
-          for update of i
-        `,
-        tx`
-          with invoice as (
-            select i.id, i.amount_due, i.currency, f.fee_type
-            from invoices i
-            join class_fees f on f.id = i.class_fee_id and f.school_id = i.school_id
-            where i.school_id = ${school.schoolId}::uuid and i.student_id = ${studentId}::uuid
-              and i.class_fee_id = ${feeId}::uuid and i.status <> 'void'
-              and f.is_active and f.fee_type in ('exam', 'other')
-          ),
-          balance as (
-            select i.id, i.amount_due, i.currency, i.fee_type,
-                   greatest(i.amount_due
-                     - coalesce(sum(p.amount) filter (where p.status = 'verified'), 0)
-                     - coalesce(sum(p.amount) filter (where p.status = 'pending'
-                         and p.category in ('examination_fee', 'other')), 0), 0) as balance_due
-            from invoice i
-            left join payments p on p.school_id = ${school.schoolId}::uuid and p.invoice_id = i.id
-            group by i.id, i.amount_due, i.currency, i.fee_type
-          ),
-          recorded as (
-            insert into payments
-              (school_id, invoice_id, student_id, receipt_number, amount, currency, method,
-               recorded_by_staff_id, recorded_by_user_id, category, status)
-            select ${school.schoolId}::uuid, b.id, ${studentId}::uuid, ${receiptNumber},
-                   ${amount}, b.currency, ${String(method)},
-                   (select id from staff_profiles where school_id = ${school.schoolId}::uuid
-                    and user_id = ${school.userId}::uuid limit 1),
-                   ${school.userId}::uuid,
-                   case when b.fee_type = 'exam' then 'examination_fee'::payment_category
-                        else 'other'::payment_category end,
-                   'pending'
-            from balance b
-            where ${amount} <= b.balance_due and b.balance_due > 0
-            returning id, invoice_id, receipt_number, amount, currency, category, method, status, paid_at
-          )
-          select recorded.*, balance.balance_due - recorded.amount as balance_due,
-                 st.first_name, st.last_name, st.admission_number, f.description as fee_description,
-                 c.name as class_name
-          from balance
-          join recorded on recorded.invoice_id = balance.id
-          join students st on st.id = ${studentId}::uuid and st.school_id = ${school.schoolId}::uuid
-          join class_fees f on f.id = ${feeId}::uuid and f.school_id = ${school.schoolId}::uuid
-          join classes c on c.id = f.class_id and c.school_id = f.school_id
-        `,
-      ]);
-      const result = rows[2]?.[0];
+        ),
+        balance as (
+          select fee.*,
+                 greatest(fee.amount - coalesce(sum(p.amount) filter (
+                   where p.status in ('verified', 'pending')), 0), 0) as balance_due
+          from fee
+          left join payments p on p.school_id = fee.school_id
+            and p.student_id = fee.student_id and p.fee_id = fee.id
+          group by fee.id, fee.school_id, fee.class_id, fee.description, fee.amount,
+                   fee.currency, fee.fee_type, fee.student_id, fee.first_name,
+                   fee.last_name, fee.admission_number, fee.class_name
+        ),
+        recorded as (
+          insert into payments
+            (school_id, fee_id, student_id, receipt_number, amount, currency, method,
+             recorded_by_staff_id, recorded_by_user_id, category, status)
+          select b.school_id, b.id, b.student_id, ${receiptNumber}, ${amount}, b.currency,
+                 ${String(method)},
+                 (select id from staff_profiles where school_id = b.school_id
+                   and user_id = ${school.userId}::uuid limit 1),
+                 ${school.userId}::uuid,
+                 case when b.fee_type = 'exam' then 'examination_fee'::payment_category
+                      else 'other'::payment_category end,
+                 'pending'
+          from balance b
+          where ${amount} <= b.balance_due and b.balance_due > 0
+          returning id, fee_id, receipt_number, amount, currency, category, method, status, paid_at
+        )
+        select recorded.*, greatest(balance.balance_due - recorded.amount, 0) as balance_due,
+               balance.first_name, balance.last_name, balance.admission_number,
+               balance.description as fee_description, balance.class_name
+        from balance
+        join recorded on recorded.fee_id = balance.id
+      `);
+      const result = rows[0];
       if (!result) {
         return json(
           {
@@ -5080,26 +4814,22 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
                    st.admission_number, c.name as class_name,
                    f.amount as original_amount, f.amount as base_amount_due,
                    0::numeric as arrears_amount, null::text as arrears_sources,
-                   coalesce(live.amount_paid, 0) as paid_amount,
-                   0::numeric as pending_amount,
-                   greatest(coalesce(live.balance, f.amount), 0) as balance_due,
-                   'live'::text as invoice_status, f.currency
+                   coalesce(sum(p.amount) filter (where p.status = 'verified'), 0) as paid_amount,
+                   coalesce(sum(p.amount) filter (where p.status = 'pending'), 0) as pending_amount,
+                   greatest(f.amount - coalesce(sum(p.amount) filter (
+                     where p.status in ('verified', 'pending')), 0), 0) as balance_due,
+                   'standalone'::text as invoice_status, f.currency
             from class_fees f
             join classes c on c.id = f.class_id and c.school_id = f.school_id
             join class_enrollments e on e.class_id = c.id and e.school_id = c.school_id
               and e.starts_on <= current_date and e.ends_on is null
             join students st on st.id = e.student_id and st.school_id = e.school_id and st.active
-            left join lateral (
-              select bill.amount_paid, bill.balance
-              from live_bill_totals bill
-              join live_bill_items item on item.school_id = bill.school_id and item.bill_id = bill.id
-              where bill.school_id = f.school_id and bill.student_id = st.id
-                and item.fee_id = f.id
-              order by bill.starts_on desc, bill.created_at desc
-              limit 1
-            ) live on true
+            left join payments p on p.school_id = f.school_id and p.student_id = st.id
+              and p.fee_id = f.id and p.status in ('verified', 'pending')
             where f.school_id = ${school.schoolId}::uuid and f.id = ${feeId}::uuid
               and f.is_active and f.fee_type <> 'daily'
+            group by st.id, st.first_name, st.last_name, st.admission_number,
+                     c.name, f.amount, f.currency
             order by st.last_name, st.first_name, st.admission_number
           `,
         );
@@ -5112,11 +4842,12 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
           tx`
           select p.id, p.student_id, p.receipt_number, p.amount, p.currency, p.category, p.method,
                  p.status, p.paid_at, st.first_name, st.last_name, st.admission_number,
-                 f.description as fee_description, c.name as class_name
+                 coalesce(f.description, i.description) as fee_description, c.name as class_name
           from payments p
           join students st on st.id = p.student_id and st.school_id = p.school_id
           left join invoices i on i.id = p.invoice_id and i.school_id = p.school_id
-          left join class_fees f on f.id = i.class_fee_id and f.school_id = i.school_id
+          left join class_fees f on f.id = coalesce(p.fee_id, i.class_fee_id)
+            and f.school_id = p.school_id
           left join classes c on c.id = f.class_id and c.school_id = f.school_id
           where p.school_id = ${school.schoolId}::uuid and p.status = 'verified'
           order by p.paid_at desc
@@ -5142,188 +4873,67 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
       if (!["cash", "card", "mobile_money", "bank_transfer", "other"].includes(String(method)))
         return badRequest("Choose a valid payment method");
 
-      const liveRows = await withDatabaseContext(
-        sql,
-        { schoolId: school.schoolId },
-        (tx) => tx`
-          with fee as (
-            select f.id, f.school_id, f.class_id, f.academic_year_id, f.term_id,
-                   f.description, f.amount, f.currency
-            from class_fees f
-            join class_enrollments e on e.class_id = f.class_id
-              and e.school_id = f.school_id and e.student_id = ${studentId}::uuid
-              and e.starts_on <= current_date and e.ends_on is null
-            join students st on st.id = e.student_id and st.school_id = e.school_id and st.active
-            where f.school_id = ${school.schoolId}::uuid and f.id = ${feeId}::uuid
-              and f.is_active and f.fee_type in ('tuition', 'pta')
-          ), term as (
-            select coalesce(f.term_id, current_term.id) as id
-            from fee f
-            left join lateral (
-              select t.id
-              from terms t
-              where t.school_id = f.school_id and t.academic_year_id = f.academic_year_id
-                and t.starts_on <= current_date
-                and (t.ends_on is null or t.ends_on >= current_date)
-              order by t.starts_on desc limit 1
-            ) current_term on true
-            limit 1
-          ), bill as (
-            insert into live_bills (school_id, student_id, term_id, class_id, due_on)
-            select fee.school_id, ${studentId}::uuid, term.id, fee.class_id, current_date
-            from fee cross join term
-            where term.id is not null
-            on conflict (school_id, student_id, term_id)
-              do update set revision = live_bills.revision
-            returning id, school_id, student_id
-          ), item as (
-            insert into live_bill_items
-              (school_id, student_id, bill_id, description, amount, fee_id, kind, source_key)
-            select bill.school_id, bill.student_id, bill.id, fee.description, fee.amount, fee.id,
-                   'fee', 'fee:' || fee.id::text
-            from bill cross join fee
-            on conflict (school_id, source_key) do update set amount = excluded.amount
-            returning id, bill_id
-          ), preference as (
-            select set_config('app.billing_preferred', (select id::text from bill), true) as applied
-          ), recorded as (
-            insert into payments
-              (school_id, invoice_id, student_id, receipt_number, amount, currency, method,
-               recorded_by_staff_id, recorded_by_user_id, category, status, verified_at, receipt_issued_at)
-            select fee.school_id, (select id from item limit 1), ${studentId}::uuid,
-                   'SF-' || upper(replace(gen_random_uuid()::text, '-', '')),
-                   ${amount}, fee.currency, ${String(method)},
-                   (select id from staff_profiles where school_id = fee.school_id
-                    and user_id = ${school.userId}::uuid limit 1),
-                   ${school.userId}::uuid, 'school_fee', 'verified'::gateway_payment_status,
-                   now(), now()
-            from fee
-            cross join preference
-            where ${amount} <= greatest(coalesce((
-              select balance from live_bill_totals
-              where school_id = fee.school_id and student_id = ${studentId}::uuid
-              order by starts_on desc limit 1
-            ), fee.amount), 0)
-            returning id, receipt_number, amount, currency, paid_at, status
-          )
-          select recorded.*, coalesce((
-            select balance from live_bill_totals
-            where school_id = ${school.schoolId}::uuid and student_id = ${studentId}::uuid
-            order by starts_on desc limit 1
-          ), fee.amount) as balance_due
-          from recorded cross join fee
-        `,
-      );
-      if (liveRows.length > 0) {
-        const liveResult = liveRows[0];
-        return json({ payment: liveResult, balance_due: Number(liveResult["balance_due"] ?? 0) }, 201);
-      }
-
-      return json(
-        { error: "No live term bill or active term is available for this learner fee." },
-        409,
-      );
-
-      const invoiceNumber = `SF-${crypto.randomUUID().replaceAll("-", "").slice(0, 12).toUpperCase()}`;
       const receiptNumber = `SF-${crypto.randomUUID().replaceAll("-", "").slice(0, 12).toUpperCase()}`;
-      const rows = await withDatabaseContext(sql, { schoolId: school.schoolId }, (tx) => [
-        tx`
-          insert into invoices
-            (school_id, student_id, class_fee_id, invoice_number, description,
-             amount_due, base_amount_due, currency, status)
-          select f.school_id, ${studentId}::uuid, f.id, ${invoiceNumber},
-                 f.description, f.amount, f.amount, f.currency, 'issued'
+      const status = school.role === "school_admin" ? "verified" : "pending";
+      const rows = await withDatabaseContext(sql, { schoolId: school.schoolId }, (tx) => tx`
+        with locked_student as materialized (
+          select st.id
+          from students st
+          join class_enrollments enrollment on enrollment.school_id = st.school_id
+            and enrollment.student_id = st.id and enrollment.ends_on is null
+            and enrollment.starts_on <= current_date
+          join classes c on c.school_id = enrollment.school_id and c.id = enrollment.class_id
+          join class_fees f on f.school_id = c.school_id and f.class_id = c.id
+            and f.academic_year_id = c.academic_year_id
+          where st.school_id = ${school.schoolId}::uuid and st.id = ${studentId}::uuid
+            and st.active and f.id = ${feeId}::uuid and f.is_active and f.fee_type in ('tuition', 'pta')
+          for update of st
+        ),
+        fee as (
+          select f.id, f.school_id, f.amount, f.currency, st.id as student_id,
+                 st.first_name, st.last_name, st.admission_number, c.name as class_name
           from class_fees f
-          join classes c on c.id = f.class_id and c.school_id = f.school_id
-          join class_enrollments e on e.class_id = c.id and e.school_id = c.school_id
-            and e.student_id = ${studentId}::uuid and e.starts_on <= current_date and e.ends_on is null
-          join students st on st.id = e.student_id and st.school_id = e.school_id and st.active
+          join classes c on c.school_id = f.school_id and c.id = f.class_id
+          join locked_student locked on true
+          join students st on st.id = locked.id and st.school_id = f.school_id
           where f.school_id = ${school.schoolId}::uuid and f.id = ${feeId}::uuid
-            and f.is_active and f.fee_type in ('tuition', 'pta') and c.academic_year_id = f.academic_year_id
-          on conflict (school_id, student_id, class_fee_id) where class_fee_id is not null do nothing
-        `,
-        tx`
-          select id, amount_due
-          from invoices
-          where school_id = ${school.schoolId}::uuid and student_id = ${studentId}::uuid
-            and class_fee_id = ${feeId}::uuid and status <> 'void'
-          for update
-        `,
-        tx`
-          with invoice as (
-            select i.id, i.amount_due, i.currency
-            from invoices i
-            join class_fees f on f.id = i.class_fee_id and f.school_id = i.school_id
-            where i.school_id = ${school.schoolId}::uuid and i.student_id = ${studentId}::uuid
-              and i.class_fee_id = ${feeId}::uuid and i.status <> 'void'
-              and f.fee_type in ('tuition', 'pta')
-          ),
-          balance as (
-            select i.id, i.amount_due, i.currency,
-                   greatest(i.amount_due
-                     - coalesce(sum(p.amount) filter (where p.status = 'verified'), 0)
-                     - coalesce(sum(p.amount) filter (where p.status = 'pending'), 0), 0) as balance_due
-            from invoice i
-            left join payments p on p.school_id = ${school.schoolId}::uuid and p.invoice_id = i.id
-            group by i.id, i.amount_due, i.currency
-          ),
-          recorded as (
-            insert into payments
-              (school_id, invoice_id, student_id, receipt_number, amount, currency, method,
-               recorded_by_staff_id, recorded_by_user_id, category, status, verified_at, receipt_issued_at)
-            select ${school.schoolId}::uuid, b.id, ${studentId}::uuid,
-                   ${receiptNumber},
-                   ${amount}, b.currency, ${String(method)},
-                   (select id from staff_profiles where school_id = ${school.schoolId}::uuid
-                    and user_id = ${school.userId}::uuid limit 1),
-                   ${school.userId}::uuid,
-                   'school_fee',
-                   ${school.role === "school_admin" ? "verified" : "pending"}::gateway_payment_status,
-                   case when ${school.role === "school_admin"} then now() else null end,
-                   case when ${school.role === "school_admin"} then now() else null end
-            from balance b
-            where ${amount} <= b.balance_due and b.balance_due > 0
-            returning id, receipt_number, amount, currency, paid_at
-          )
-          select balance.amount_due, balance.balance_due as balance_before,
-                 recorded.id as payment_id
-          from balance left join recorded on true
-        `,
-        tx`
-          update invoices i
-          set status = case
-                when paid.total >= i.amount_due then 'paid'::invoice_status
-                when paid.total > 0 then 'part_paid'::invoice_status
-                else 'issued'::invoice_status
-              end,
-              updated_at = now()
-          from (
-            select i.id, coalesce(sum(p.amount) filter (where p.status = 'verified'), 0) as total
-            from invoices i
-            left join payments p on p.school_id = i.school_id and p.invoice_id = i.id
-            where i.school_id = ${school.schoolId}::uuid and i.student_id = ${studentId}::uuid
-              and i.class_fee_id = ${feeId}::uuid and i.status <> 'void'
-            group by i.id
-          ) paid
-          where i.id = paid.id
-        `,
-        tx`
-          select p.id, p.receipt_number, p.amount, p.currency, p.paid_at,
-                 i.amount_due,
-                 greatest(i.amount_due - coalesce((
-                   select sum(paid.amount) from payments paid
-                   where paid.school_id = i.school_id and paid.invoice_id = i.id
-                     and paid.status in ('verified', 'pending')
-                 ), 0), 0) as balance_due
-          from invoices i
-          left join payments p on p.invoice_id = i.id and p.school_id = i.school_id
-            and p.receipt_number = ${receiptNumber}
-          where i.school_id = ${school.schoolId}::uuid and i.student_id = ${studentId}::uuid
-            and i.class_fee_id = ${feeId}::uuid and i.status <> 'void'
-        `,
-      ]);
+            and f.is_active and f.fee_type in ('tuition', 'pta')
+        ),
+        balance as (
+          select fee.*,
+                 greatest(fee.amount - coalesce(sum(p.amount) filter (
+                   where p.status in ('verified', 'pending')), 0), 0) as balance_due
+          from fee
+          left join payments p on p.school_id = fee.school_id
+            and p.student_id = fee.student_id and p.fee_id = fee.id
+          group by fee.id, fee.school_id, fee.amount, fee.currency, fee.student_id,
+                   fee.first_name, fee.last_name, fee.admission_number, fee.class_name
+        ),
+        recorded as (
+          insert into payments
+            (school_id, fee_id, student_id, receipt_number, amount, currency, method,
+             recorded_by_staff_id, recorded_by_user_id, category, status, verified_at, receipt_issued_at)
+          select balance.school_id, balance.id, balance.student_id, ${receiptNumber},
+                 ${amount}, balance.currency, ${String(method)},
+                 (select id from staff_profiles where school_id = balance.school_id
+                   and user_id = ${school.userId}::uuid limit 1),
+                 ${school.userId}::uuid, 'school_fee', ${status}::gateway_payment_status,
+                 case when ${status} = 'verified' then now() end,
+                 case when ${status} = 'verified' then now() end
+          from balance
+          where ${amount} <= balance.balance_due and balance.balance_due > 0
+          returning id, fee_id, receipt_number, amount, currency, paid_at, status
+        )
+        select recorded.*, greatest(balance.balance_due - recorded.amount, 0) as balance_due,
+               balance.first_name, balance.last_name, balance.admission_number,
+               balance.class_name
+        from balance
+        left join recorded on recorded.fee_id = balance.id
+      `);
       const result = rows[0];
-      if (!result) return json({ error: "No matching student fee balance was found" }, 404);
+      if (!result) {
+        return json({ error: "Learner is not actively enrolled in this configured fee." }, 404);
+      }
       if (!result["id"]) {
         return json(
           {
@@ -5333,13 +4943,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
           409,
         );
       }
-      return json(
-        {
-          payment: result,
-          balance_due: Number(result["balance_due"] ?? 0),
-        },
-        201,
-      );
+      return json({ payment: result, balance_due: Number(result["balance_due"] ?? 0) }, 201);
     }
 
     if (url.pathname === "/api/school/daily-payments" && request.method === "GET") {
@@ -7665,7 +7269,8 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
             from payments p
             join students st on st.id = p.student_id and st.school_id = p.school_id
             left join invoices i on i.id = p.invoice_id and i.school_id = p.school_id
-            left join class_fees f on f.id = i.class_fee_id and f.school_id = i.school_id
+            left join class_fees f on f.id = coalesce(p.fee_id, i.class_fee_id)
+              and f.school_id = p.school_id
             left join classes c on c.id = f.class_id and c.school_id = f.school_id
             left join terms fee_term on fee_term.id = f.term_id and fee_term.school_id = f.school_id
             left join academic_years fee_year on fee_year.id = f.academic_year_id
@@ -7702,39 +7307,35 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
             group by currency
           ),
           fee_balances as (
-            select i.id, i.amount_due, i.base_amount_due, i.arrears_amount, i.currency,
+            select f.id, f.amount as amount_due, f.amount as base_amount_due,
+                   0::numeric as arrears_amount, f.currency,
                    f.description as fee_description, t.name as term_name,
-                   ay.name as academic_year_name, sources.arrears_sources,
+                   ay.name as academic_year_name, null::text as arrears_sources,
                    coalesce(sum(p.amount) filter (where p.status = 'verified'), 0) as paid_amount,
                    coalesce(sum(p.amount) filter (where p.status = 'pending'), 0) as pending_amount,
-                   greatest(i.amount_due
+                   greatest(f.amount
                      - coalesce(sum(p.amount) filter (where p.status = 'verified'), 0)
                      - coalesce(sum(p.amount) filter (where p.status = 'pending'), 0), 0) as balance_due
-            from invoices i
-            join class_fees f on f.id = i.class_fee_id and f.school_id = i.school_id
+            from class_fees f
+            join classes c on c.id = f.class_id and c.school_id = f.school_id
             join terms t on t.id = f.term_id and t.school_id = f.school_id
             join academic_years ay on ay.id = f.academic_year_id and ay.school_id = f.school_id
-            left join payments p on p.school_id = i.school_id and p.invoice_id = i.id
-            left join lateral (
-              select string_agg(source_year.name || ' · ' || source_term.name, ', '
-                order by source_term.starts_on) as arrears_sources
-              from invoice_arrears a
-              join invoices source_invoice
-                on source_invoice.id = a.source_invoice_id and source_invoice.school_id = a.school_id
-              join class_fees source_fee
-                on source_fee.id = source_invoice.class_fee_id and source_fee.school_id = source_invoice.school_id
-              join academic_years source_year
-                on source_year.id = source_fee.academic_year_id and source_year.school_id = source_fee.school_id
-              join terms source_term
-                on source_term.id = a.source_term_id and source_term.school_id = a.school_id
-              where a.school_id = i.school_id and a.destination_invoice_id = i.id
-            ) sources on true
+            left join payments p on p.school_id = f.school_id and p.student_id = ${studentId}::uuid
+              and p.fee_id = f.id and p.status in ('verified', 'pending')
             where ${includeSchool}
-              and i.school_id = ${school.schoolId}::uuid and i.student_id = ${studentId}::uuid
-              and i.status <> 'void' and i.rolled_forward_at is null
+              and f.school_id = ${school.schoolId}::uuid and f.is_active
               and f.fee_type in ('tuition', 'pta')
               and (${termId}::uuid is null or t.id = ${termId}::uuid)
-            group by i.id, f.description, t.name, t.starts_on, ay.name, sources.arrears_sources
+              and exists (
+                select 1
+                from class_enrollments enrollment
+                where enrollment.school_id = f.school_id
+                  and enrollment.student_id = ${studentId}::uuid
+                  and enrollment.class_id = f.class_id
+                  and enrollment.starts_on <= t.ends_on
+                  and (enrollment.ends_on is null or enrollment.ends_on >= t.starts_on)
+              )
+            group by f.id, f.amount, f.currency, f.description, t.name, t.starts_on, ay.name
           )
           select
             coalesce((

@@ -86,8 +86,8 @@ type FeeBalance = {
 };
 
 type OtherFeePayment = Payment & {
-  fee_description: string;
-  class_name: string;
+  fee_description: string | null;
+  class_name: string | null;
   recorded_by: string | null;
   reviewed_by: string | null;
   reviewed_at: string | null;
@@ -387,8 +387,8 @@ function PaymentsPage() {
       receiptNumber: payment.receipt_number ?? payment.id,
       studentName: `${payment.first_name} ${payment.last_name}`,
       admissionNumber: payment.admission_number,
-      className: payment.class_name,
-      feeDescription: payment.fee_description,
+      className: payment.class_name ?? "—",
+      feeDescription: payment.fee_description ?? "Fee payment",
       amount: Number(payment.amount),
       currency: payment.currency,
       method: payment.method,

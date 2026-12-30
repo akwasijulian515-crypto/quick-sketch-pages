@@ -1,5 +1,8 @@
-// Keep these aliases registered so older clients cannot execute snapshot billing.
+// Keep these endpoints registered so older clients cannot invoke retired billing.
 export const retiredBillingPaths = [
+  "/api/school/term-billing/archive",
+  "/api/school/term-billing/live",
+  "/api/school/term-billing/live-generate",
   "/api/school/term-billing/preview",
   "/api/school/term-billing/generate",
   "/api/school/admission-fees/preview",
@@ -12,7 +15,7 @@ export function retiredBillingResponse(pathname: string): Response | null {
   return Response.json(
     {
       code: "LEGACY_BILLING_RETIRED",
-      error: "The previous term billing system has been retired. Existing financial records are preserved; new term billing is not available yet.",
+      error: "Term billing has been retired. Existing financial records are preserved.",
     },
     { status: 410, headers: { "cache-control": "no-store" } },
   );
