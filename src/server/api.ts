@@ -25,6 +25,14 @@ type SchoolRecord = {
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   Response.json(body, { status, headers: { "cache-control": "no-store", ...headers } });
 const badRequest = (message: string) => json({ error: message }, 400);
+const isoDateValue = (value: unknown) => {
+  if (value instanceof Date && Number.isFinite(value.getTime())) return value.toISOString().slice(0, 10);
+  const text = String(value);
+  const datePrefix = /^\d{4}-\d{2}-\d{2}/.exec(text)?.[0];
+  if (datePrefix) return datePrefix;
+  const parsed = new Date(text);
+  return Number.isFinite(parsed.getTime()) ? parsed.toISOString().slice(0, 10) : text;
+};
 
 async function copyAcademicCalendarToSchool(sql: ReturnType<typeof database>, schoolId: string) {
   await withDatabaseContext(sql, { schoolId, platformAdmin: true }, (tx) => [
@@ -35,6 +43,8 @@ async function copyAcademicCalendarToSchool(sql: ReturnType<typeof database>, sc
         where source.id <> ${schoolId}::uuid
           and exists (select 1 from academic_years year where year.school_id = source.id)
         order by
+          (select count(*) from academic_years year where year.school_id = source.id and year.is_current) desc,
+          (select count(*) from terms term where term.school_id = source.id and term.is_active) desc,
           (select count(*) from terms term where term.school_id = source.id) desc,
           (select count(*) from academic_years year where year.school_id = source.id) desc,
           source.created_at
@@ -53,6 +63,8 @@ async function copyAcademicCalendarToSchool(sql: ReturnType<typeof database>, sc
         where source.id <> ${schoolId}::uuid
           and exists (select 1 from academic_years year where year.school_id = source.id)
         order by
+          (select count(*) from academic_years year where year.school_id = source.id and year.is_current) desc,
+          (select count(*) from terms term where term.school_id = source.id and term.is_active) desc,
           (select count(*) from terms term where term.school_id = source.id) desc,
           (select count(*) from academic_years year where year.school_id = source.id) desc,
           source.created_at
@@ -6472,7 +6484,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
           year = {
             id: yearId,
             name: String(row["academic_year_name"]),
-            starts_on: String(row["academic_year_starts_on"]),
+            starts_on: isoDateValue(row["academic_year_starts_on"]),
             is_current: row["is_current"] === true,
             terms: [],
           };
@@ -6482,8 +6494,8 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
           year.terms.push({
             id: String(row["term_id"]),
             name: String(row["term_name"]),
-            starts_on: String(row["term_starts_on"]),
-            ends_on: String(row["term_ends_on"]),
+            starts_on: isoDateValue(row["term_starts_on"]),
+            ends_on: isoDateValue(row["term_ends_on"]),
             school_days: Number(row["term_school_days"] ?? 0),
             scheduled_school_days: Number(row["term_scheduled_school_days"] ?? 0),
             is_current: row["term_is_current"] === true,
@@ -8230,11 +8242,11 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
         if (row["year_id"] == null) continue;
         let year = school.years.find((item) => item.id === String(row["year_id"]));
         if (!year) {
-          year = { id: String(row["year_id"]), name: String(row["year_name"]), starts_on: String(row["year_starts_on"]), ends_on: String(row["year_ends_on"]), is_current: row["is_current"] === true, terms: [] };
+          year = { id: String(row["year_id"]), name: String(row["year_name"]), starts_on: isoDateValue(row["year_starts_on"]), ends_on: isoDateValue(row["year_ends_on"]), is_current: row["is_current"] === true, terms: [] };
           school.years.push(year);
         }
         if (row["term_id"] != null) {
-          year.terms.push({ id: String(row["term_id"]), name: String(row["term_name"]), starts_on: String(row["term_starts_on"]), ends_on: String(row["term_ends_on"]), is_active: row["is_active"] === true });
+          year.terms.push({ id: String(row["term_id"]), name: String(row["term_name"]), starts_on: isoDateValue(row["term_starts_on"]), ends_on: isoDateValue(row["term_ends_on"]), is_active: row["is_active"] === true });
         }
       }
       return json({ schools: [...schools.values()] });
@@ -8250,7 +8262,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
       const yearId = typeof body["year_id"] === "string" ? body["year_id"] : "";
       if (!uuidOrNull(yearId)) return badRequest("Choose a valid academic year");
       const year = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
-        select id, name, starts_on, ends_on from academic_years where id=${yearId}::uuid
+        select id, name from academic_years where id=${yearId}::uuid
       `);
       const selectedYear = year[0];
       if (!selectedYear) return json({ error: "Academic year not found" }, 404);
@@ -8259,8 +8271,6 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
                (select count(*)::int from schools) as total_schools
         from academic_years
         where name=${String(selectedYear["name"])}
-          and starts_on=${String(selectedYear["starts_on"])}::date
-          and ends_on=${String(selectedYear["ends_on"])}::date
       `);
       if (Number(matches[0]?.["matched_schools"] ?? 0) !== Number(matches[0]?.["total_schools"] ?? 0))
         return json({ error: "This academic year is not configured for every school yet. Add it for all schools before activating it." }, 409);
@@ -8270,8 +8280,6 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
           update academic_years
           set is_current=true
           where name=${String(selectedYear["name"])}
-            and starts_on=${String(selectedYear["starts_on"])}::date
-            and ends_on=${String(selectedYear["ends_on"])}::date
         `,
       ]);
       return json({ updated: true });
@@ -8281,9 +8289,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
       const termId = typeof body["term_id"] === "string" ? body["term_id"] : "";
       if (!uuidOrNull(termId)) return badRequest("Choose a valid term");
       const term = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
-        select term.id, year.name as year_name, year.starts_on as year_starts_on,
-               year.ends_on as year_ends_on, term.name as term_name,
-               term.starts_on, term.ends_on
+        select term.id, year.name as year_name, term.name as term_name
         from terms term
         join academic_years year
           on year.id=term.academic_year_id and year.school_id=term.school_id
@@ -8298,20 +8304,12 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
         join academic_years year
           on year.id=term.academic_year_id and year.school_id=term.school_id
         where year.name=${String(selectedTerm["year_name"])}
-          and year.starts_on=${String(selectedTerm["year_starts_on"])}::date
-          and year.ends_on=${String(selectedTerm["year_ends_on"])}::date
           and term.name=${String(selectedTerm["term_name"])}
-          and term.starts_on=${String(selectedTerm["starts_on"])}::date
-          and term.ends_on=${String(selectedTerm["ends_on"])}::date
       `);
       if (Number(matches[0]?.["matched_schools"] ?? 0) !== Number(matches[0]?.["total_schools"] ?? 0))
-        return json({ error: "This term is not configured identically for every school yet. Add the term for all schools before activating it." }, 409);
+        return json({ error: "This term is missing from one or more schools. Complete it for every school before activating it globally." }, 409);
       const yearName = String(selectedTerm["year_name"]);
-      const yearStartsOn = String(selectedTerm["year_starts_on"]);
-      const yearEndsOn = String(selectedTerm["year_ends_on"]);
       const termName = String(selectedTerm["term_name"]);
-      const startsOn = String(selectedTerm["starts_on"]);
-      const endsOn = String(selectedTerm["ends_on"]);
       await withDatabaseContext(sql, { platformAdmin: true }, (tx) => [
         tx`update terms set is_active=false where is_active`,
         tx`
@@ -8320,19 +8318,13 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
           from academic_years year
           where year.id=term.academic_year_id and year.school_id=term.school_id
             and year.name=${yearName}
-            and year.starts_on=${yearStartsOn}::date
-            and year.ends_on=${yearEndsOn}::date
             and term.name=${termName}
-            and term.starts_on=${startsOn}::date
-            and term.ends_on=${endsOn}::date
         `,
         tx`update academic_years set is_current=false where is_current`,
         tx`
           update academic_years
           set is_current=true
           where name=${yearName}
-            and starts_on=${yearStartsOn}::date
-            and ends_on=${yearEndsOn}::date
         `,
       ]);
       return json({ updated: true });
@@ -8355,34 +8347,43 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
       if (!validIsoDate(startsOn) || !validIsoDate(endsOn) || startsOn >= endsOn)
         return badRequest("Enter valid term start and end dates");
       const year = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
-        select ay.id, ay.name, ay.starts_on, ay.ends_on,
+        select ay.name,
                (select count(*)::int from terms term where term.academic_year_id=ay.id) as term_count
         from academic_years ay where ay.id=${yearId}::uuid
       `);
       if (!year[0]) return json({ error: "Academic year not found" }, 404);
       const yearName = String(year[0]["name"]);
+      const requestedTermNumber = Number(body["term_number"]);
+      const termNumber = Number.isInteger(requestedTermNumber)
+        ? requestedTermNumber
+        : Number(year[0]["term_count"] ?? 0) + 1;
+      if (termNumber < 1 || termNumber > 3)
+        return badRequest("Choose a valid term number");
+      const termName = `Term ${termNumber}`;
       const periods = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
         select s.id as school_id, ay.id as year_id, ay.starts_on, ay.ends_on,
-               count(term.id)::int as term_count,
-               coalesce(bool_or(term.starts_on < ${endsOn}::date and term.ends_on > ${startsOn}::date), false) as overlaps
+               existing.id as term_id,
+               coalesce((
+                 select bool_or(overlap.starts_on < ${endsOn}::date and overlap.ends_on > ${startsOn}::date)
+                 from terms overlap
+                 where overlap.school_id=s.id and overlap.academic_year_id=ay.id
+                   and overlap.name <> ${termName}
+               ), false) as overlaps
         from schools s
         left join academic_years ay on ay.school_id=s.id and ay.name=${yearName}
-        left join terms term on term.academic_year_id=ay.id and term.school_id=s.id
-        group by s.id, ay.id, ay.starts_on, ay.ends_on
+        left join terms existing
+          on existing.academic_year_id=ay.id and existing.school_id=s.id and existing.name=${termName}
         order by s.id
       `);
       if (!periods.length || periods.some((period) => period["year_id"] == null))
         return json({ error: "This academic year is missing from one or more schools. Re-add the year for all schools first." }, 409);
-      const expectedTermCount = Number(year[0]["term_count"] ?? 0);
-      if (expectedTermCount >= 3)
-        return json({ error: "Every academic year can have only three terms." }, 409);
-      if (periods.some((period) => Number(period["term_count"]) !== expectedTermCount))
-        return json({ error: "Term counts differ between schools. Refresh and align the shared calendars before adding another term." }, 409);
-      if (periods.some((period) => startsOn < String(period["starts_on"]) || endsOn > String(period["ends_on"])))
-        return badRequest("Term dates must fall within the academic year for every school");
-      if (periods.some((period) => period["overlaps"] === true))
+      const missingPeriods = periods.filter((period) => period["term_id"] == null);
+      if (missingPeriods.some((period) => startsOn < isoDateValue(period["starts_on"]) || endsOn > isoDateValue(period["ends_on"])))
+        return badRequest("Term dates must fall within the academic year for every school missing this term");
+      if (missingPeriods.some((period) => period["overlaps"] === true))
         return json({ error: "Term dates overlap an existing term in at least one school." }, 409);
-      const termName = `Term ${expectedTermCount + 1}`;
+      if (missingPeriods.length === 0)
+        return json({ created: true, term_name: termName, schools: 0, already_configured: periods.length });
       const rows = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
         insert into terms(school_id,academic_year_id,name,starts_on,ends_on,is_active)
         select ay.school_id, ay.id, ${termName}, ${startsOn}::date, ${endsOn}::date, false
@@ -8393,12 +8394,19 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
             select 1 from terms existing
             where existing.school_id=ay.school_id
               and existing.academic_year_id=ay.id
-              and existing.starts_on < ${endsOn}::date
-              and existing.ends_on > ${startsOn}::date
+              and existing.name=${termName}
+          )
+          and not exists (
+            select 1 from terms overlap
+            where overlap.school_id=ay.school_id
+              and overlap.academic_year_id=ay.id
+              and overlap.name <> ${termName}
+              and overlap.starts_on < ${endsOn}::date
+              and overlap.ends_on > ${startsOn}::date
           )
         returning id
       `);
-      if (rows.length !== periods.length)
+      if (rows.length !== missingPeriods.length)
         return json({ error: "The term could not be added to every school. Refresh the calendars and try again." }, 409);
       return json({ created: true, term_name: termName, schools: rows.length });
     }
@@ -8420,13 +8428,10 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
       return badRequest("Enter valid academic year name and dates");
 
     const existing = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
-      select count(*)::int as existing_count,
-             coalesce(bool_or(starts_on <> ${startsOn}::date or ends_on <> ${endsOn}::date), false) as dates_differ
+      select count(*)::int as existing_count
       from academic_years
       where name=${name}
     `);
-    if (existing[0]?.["dates_differ"] === true)
-      return json({ error: `Academic year ${name} already exists with different dates for one or more schools.` }, 409);
     const rows = await withDatabaseContext(sql, { platformAdmin: true }, (tx) => tx`
       insert into academic_years(school_id,name,starts_on,ends_on,is_current)
       select school.id,${name},${startsOn}::date,${endsOn}::date,false
