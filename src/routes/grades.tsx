@@ -264,9 +264,7 @@ function GradesPage() {
             <BookOpenCheck className="size-5" />
           </div>
           <h1 className="font-display text-3xl font-bold">Grades</h1>
-          <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-            Enter scores for subjects linked to classes and review saved results by term.
-          </p>
+          <p className="mt-2 text-sm text-muted-foreground">Enter and review term grades.</p>
         </div>
         {error && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3">

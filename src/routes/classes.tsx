@@ -156,9 +156,7 @@ function ClassesPage() {
               <School className="size-5" />
             </div>
             <h1 className="font-display text-3xl font-bold">Classes</h1>
-            <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-              Review and manage your school classes and active student counts.
-            </p>
+            <p className="mt-2 text-sm text-muted-foreground">Manage classes and enrolments.</p>
           </div>
           {canManageClasses && (
             <Button onClick={() => setShowForm((current) => !current)}>
@@ -238,7 +236,7 @@ function ClassesPage() {
             <p className="py-10 text-center text-sm text-muted-foreground">Loading classes...</p>
           ) : classes.length === 0 ? (
             <p className="px-5 py-10 text-center text-sm text-muted-foreground">
-              No classes created yet. Add a class to begin.
+              No classes yet.
             </p>
           ) : (
             <div className="overflow-x-auto">

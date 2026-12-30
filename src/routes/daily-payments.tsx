@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { DailyPaymentControls } from "@/components/daily-payment-controls";
 import { SchoolShell } from "@/components/school-shell";
+import { HelpHint } from "@/components/help-hint";
 
 export const Route = createFileRoute("/daily-payments")({
   head: () => ({
@@ -299,11 +300,13 @@ function DailyPaymentsPage() {
               <Wallet className="size-5" />
             </div>
             <h1 className="font-display text-3xl font-bold">Daily payments</h1>
-            <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-              Start on the selected date and record that day plus upcoming school days. Multi-day
-              collections skip weekends, school holidays, and dates already recorded. When fees are
-              split, studies is required and feeding is optional.
-            </p>
+            <div className="mt-2 flex items-center gap-2 text-sm text-muted-foreground">
+              Record daily fee collections.
+              <HelpHint>
+                Multi-day collections skip weekends, holidays, and dates already recorded. For split
+                fees, studies is required; feeding is optional.
+              </HelpHint>
+            </div>
           </div>
           <label className="space-y-1 text-xs font-medium text-muted-foreground">
             Payment date
@@ -409,7 +412,7 @@ function DailyPaymentsPage() {
           ) : visible.length === 0 ? (
             <div className="px-5 py-10 text-center">
               <p className="text-sm text-muted-foreground">
-                No active enrolled learners found for this school and date.
+                No enrolled learners.
               </p>
               <p className="mx-auto mt-2 max-w-xl text-xs text-muted-foreground">
                 The multi-day selector and daily-fee actions appear on each learner row. Enroll

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { getNeonAccessToken } from "../auth/client";
 import { SchoolShell } from "@/components/school-shell";
+import { HelpHint } from "@/components/help-hint";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/reconciliation")({
@@ -96,7 +97,7 @@ function ReconciliationPage() {
 
   return <SchoolShell title="Daily reconciliation" finance><div className="mx-auto max-w-6xl rise">
     <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-      <div><div className="mb-3 grid size-10 place-items-center rounded-md bg-secondary text-secondary-foreground ring-1 ring-border"><ShieldCheck className="size-5" /></div><h1 className="font-display text-3xl font-bold">Daily reconciliation</h1><p className="mt-2 max-w-2xl text-sm text-muted-foreground">Expected daily fees are calculated from learners marked present or late. School-fee instalments are reported separately, not counted against the daily-fee variance.</p></div>
+      <div><div className="mb-3 grid size-10 place-items-center rounded-md bg-secondary text-secondary-foreground ring-1 ring-border"><ShieldCheck className="size-5" /></div><h1 className="font-display text-3xl font-bold">Daily reconciliation</h1><div className="mt-2 flex items-center gap-2 text-sm text-muted-foreground">Compare expected and received amounts.<HelpHint>Expected daily fees count learners marked present or late. School-fee instalments are shown separately and do not affect daily-fee variance.</HelpHint></div></div>
       <label className="space-y-1 text-xs font-medium text-muted-foreground">Reconciliation date<input type="date" value={date} onChange={(event) => setDate(event.target.value)} className="h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground" /></label>
     </div>
     {error && <p role="alert" className="mt-4 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">{error}</p>}
@@ -112,7 +113,7 @@ function ReconciliationPage() {
 
     <section className="mt-4 grid gap-4 lg:grid-cols-2">
       <article className="glass-panel rounded-lg p-5">
-        <div className="flex items-center justify-between"><div><h2 className="font-display text-lg font-bold">Payment categories before total</h2><p className="mt-1 text-xs text-muted-foreground">Review every category separately before the collected total.</p></div><Landmark className="size-5 text-primary" /></div>
+        <div className="flex items-center justify-between"><div><h2 className="font-display text-lg font-bold">Payment categories</h2></div><Landmark className="size-5 text-primary" /></div>
         {loading ? <p className="mt-5 text-sm text-muted-foreground">Loading payment categories...</p>
           : !data?.category_totals.length && !currencyTotals.length ? <p className="mt-5 text-sm text-muted-foreground">No expected fees or verified payments for this date.</p>
             : <div className="mt-4 divide-y divide-border/70">
@@ -128,7 +129,7 @@ function ReconciliationPage() {
             </div>}
       </article>
       <article className="glass-panel rounded-lg p-5">
-        <div className="flex items-center justify-between"><div><h2 className="font-display text-lg font-bold">Collections by channel</h2><p className="mt-1 text-xs text-muted-foreground">Verified staff-recorded collections for this date.</p></div><Landmark className="size-5 text-primary" /></div>
+        <div className="flex items-center justify-between"><div><h2 className="font-display text-lg font-bold">Collections by channel</h2></div><Landmark className="size-5 text-primary" /></div>
         {loading ? <p className="mt-5 text-sm text-muted-foreground">Loading channel totals...</p>
           : !data?.channels.length ? <p className="mt-5 text-sm text-muted-foreground">No verified collections recorded for this date.</p>
             : <div className="mt-4 divide-y divide-border/70">{data.channels.map((channel) => <div key={`${channel.category}:${channel.method}`} className="flex items-center justify-between gap-3 py-3 text-sm">
@@ -137,7 +138,7 @@ function ReconciliationPage() {
             </div>)}</div>}
       </article>
       <article className="glass-panel rounded-lg p-5 lg:col-span-2">
-        <div className="flex items-center justify-between"><div><h2 className="font-display text-lg font-bold">Reconciliation notes</h2><p className="mt-1 text-xs text-muted-foreground">Use daily attendance to calculate expected amounts; recorded receipts remain separate by fee category.</p></div><CircleAlert className="size-5 text-primary" /></div>
+        <div className="flex items-center justify-between"><div><h2 className="font-display text-lg font-bold">Reconciliation notes</h2></div><CircleAlert className="size-5 text-primary" /></div>
         <div className={cn("mt-5 rounded-md px-3 py-3 text-sm", varianceOpen ? "bg-amber-500/10 text-amber-800" : "bg-emerald-500/10 text-emerald-800")}>
           {loading ? "Calculating the day’s totals..." : outstanding.length
             ? `${totals(outstanding, "variance")} of expected daily fees remain uncollected. School-fee instalments are excluded from this variance.`
@@ -145,12 +146,12 @@ function ReconciliationPage() {
               ? `Daily-fee payments exceed attendance-based expected fees by ${totals(excess.map((row) => ({ ...row, variance: Math.abs(Number(row.variance)) })), "variance")}. Review any collections for learners without a present or late mark.`
               : "Expected daily fees are fully collected or no daily fee was expected. School-fee instalments are reconciled separately."}
         </div>
-        <p className="mt-3 text-xs text-muted-foreground">Expected daily fees include only students with a present or late attendance mark and an active daily-fee rule for the date. Payments are counted once, by their recorded fee category.</p>
+        <p className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">How totals are calculated<HelpHint>Expected daily fees include students marked present or late with an active daily-fee rule. Payments count once, under their recorded fee category.</HelpHint></p>
       </article>
     </section>
 
     <section className="glass-panel mt-4 overflow-hidden rounded-lg">
-      <div className="flex items-center justify-between border-b border-border px-5 py-4"><div><h2 className="font-display text-lg font-bold">Verified collections</h2><p className="mt-1 text-xs text-muted-foreground">Daily-fee and school-fee collections recorded on the selected date.</p></div></div>
+      <div className="flex items-center justify-between border-b border-border px-5 py-4"><div><h2 className="font-display text-lg font-bold">Verified collections</h2></div></div>
       {loading ? <p className="py-10 text-center text-sm text-muted-foreground">Loading payment records...</p>
         : !data?.payments.length ? <p className="px-5 py-10 text-center text-sm text-muted-foreground">No verified payments were recorded on this date.</p>
           : <div className="overflow-x-auto"><table className="w-full min-w-[850px] text-left text-sm">

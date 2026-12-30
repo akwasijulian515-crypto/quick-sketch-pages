@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getNeonAccessToken } from "../auth/client";
 import { Button } from "@/components/ui/button";
 import { SchoolShell } from "@/components/school-shell";
+import { HelpHint } from "@/components/help-hint";
 import { useTenantBranding } from "@/components/tenant-branding-provider";
 import type { PaymentReceiptData } from "@/lib/payment-receipt-pdf";
 
@@ -272,7 +273,7 @@ function FinancePage() {
     <div>
       <div className="mb-3 grid size-10 place-items-center rounded-md bg-secondary text-secondary-foreground ring-1 ring-border"><Wallet className="size-5" /></div>
       <h1 className="font-display text-3xl font-bold">Finance desk</h1>
-      <p className="mt-2 max-w-2xl text-sm text-muted-foreground">Record configured fee collections, print numbered receipts, and track remaining balances. School, exam, and other-fee receipts remain pending until a different school admin validates them.</p>
+      <div className="mt-2 flex items-center gap-2 text-sm text-muted-foreground">Collect fees and print receipts.<HelpHint>School, exam, and other-fee receipts stay pending until another School Admin validates them.</HelpHint></div>
     </div>
 
     {error && <p role="alert" className="mt-4 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">{error}</p>}
@@ -280,11 +281,11 @@ function FinancePage() {
 
     <section className="glass-panel mt-5 rounded-lg p-4 sm:p-5">
       <div className="mb-4 flex items-center justify-between gap-3">
-        <div><h2 className="font-display text-lg font-bold">Record a fee & issue receipt</h2><p className="mt-1 text-sm text-muted-foreground">Choose any configured fee, learner, amount, and payment method. Every school-fee, exam, and other-fee receipt remains pending until an admin validates it.</p></div>
+        <div><h2 className="font-display text-lg font-bold">Record payment</h2><p className="mt-1 text-sm text-muted-foreground">Select a fee and learner.</p></div>
         <ReceiptText className="size-5 shrink-0 text-primary" />
       </div>
       {loading ? <p className="py-6 text-center text-sm text-muted-foreground">Loading configured fees...</p>
-        : activeCollectionFees.length === 0 ? <p className="rounded-md border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">No active school, examination, or other fee rules are configured. Ask a School Admin to configure them first.</p>
+        : activeCollectionFees.length === 0 ? <p className="rounded-md border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">No fee rules yet.</p>
           : <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <label className="space-y-1 text-xs font-medium text-muted-foreground sm:col-span-2">Configured fee
               <select value={collectionFeeId} onChange={(event) => setCollectionFeeId(event.target.value)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground">
@@ -311,7 +312,7 @@ function FinancePage() {
     </section>
 
     <section className="glass-panel mt-5 overflow-hidden rounded-lg">
-      <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-4"><div><h2 className="font-display text-lg font-bold">Pending validation receipts</h2><p className="mt-1 text-xs text-muted-foreground">Download or print each receipt, including school-fee, exam, and other-fee collections. It remains pending until a school admin validates it.</p></div><Download className="size-5 text-primary" /></div>
+      <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-4"><div><h2 className="font-display text-lg font-bold">Pending receipts</h2><p className="mt-1 text-xs text-muted-foreground">Review receipts awaiting validation.</p></div><Download className="size-5 text-primary" /></div>
       {otherPaymentsLoading ? <p className="px-5 py-8 text-center text-sm text-muted-foreground">Loading pending receipts...</p>
         : pendingValidationPayments.length === 0 ? <p className="px-5 py-8 text-center text-sm text-muted-foreground">No receipts awaiting school-admin validation.</p>
         : <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm">
@@ -357,9 +358,9 @@ function FinancePage() {
         {fee && <p className="text-sm text-muted-foreground">Original fee: <strong className="text-foreground">{fee.currency} {Number(fee.amount).toFixed(2)}</strong></p>}
       </div>
       {loading ? <p className="py-8 text-center text-sm text-muted-foreground">Loading school fee rules...</p>
-        : activeFees.length === 0 ? <p className="py-8 text-center text-sm text-muted-foreground">No active tuition or PTA fee rules are configured. Ask the School Admin to set up the fee schedule first.</p>
+        : activeFees.length === 0 ? <p className="py-8 text-center text-sm text-muted-foreground">No fee rules yet.</p>
           : balancesLoading ? <p className="py-8 text-center text-sm text-muted-foreground">Loading student balances...</p>
-            : balances.length === 0 ? <p className="py-8 text-center text-sm text-muted-foreground">No active students are currently enrolled in this fee’s class.</p>
+            : balances.length === 0 ? <p className="py-8 text-center text-sm text-muted-foreground">No enrolled students.</p>
               : <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {balances.map((student) => {
                   const remaining = Number(student.balance_due);
@@ -387,7 +388,7 @@ function FinancePage() {
 
     <section className="glass-panel mt-5 overflow-hidden rounded-lg">
       <div className="flex items-center justify-between border-b border-border px-5 py-4"><div><h2 className="font-display text-lg font-bold">Recent school payments</h2><p className="mt-1 text-xs text-muted-foreground">Recorded school-fee payments appear in Daily Reconciliation.</p></div><ReceiptText className="size-5 text-primary" /></div>
-      {payments.filter((payment) => payment.category === "school_fee").length === 0 ? <p className="px-5 py-8 text-center text-sm text-muted-foreground">No school-fee payments have been recorded yet.</p>
+      {payments.filter((payment) => payment.category === "school_fee").length === 0 ? <p className="px-5 py-8 text-center text-sm text-muted-foreground">No fee payments yet.</p>
         : <div className="overflow-x-auto"><table className="w-full min-w-[850px] text-left text-sm"><thead className="bg-muted/60 text-xs text-muted-foreground"><tr>{["Student", "Fee", "Receipt", "Amount", "Method", "Paid at", ""].map((heading) => <th key={heading} className="px-5 py-3 font-medium">{heading}</th>)}</tr></thead><tbody className="divide-y divide-border/70">        {payments.filter((payment) => payment.category === "school_fee").slice(0, 30).map((payment) => <tr key={payment.id}><td className="px-5 py-3 font-medium">{payment.first_name} {payment.last_name}<p className="font-mono text-xs text-muted-foreground">{payment.admission_number}</p></td><td className="px-5 py-3">{payment.fee_description ?? "School fee"}</td><td className="px-5 py-3 font-mono text-xs">{payment.receipt_number ?? "—"}</td><td className="px-5 py-3">{payment.currency} {Number(payment.amount).toFixed(2)}</td><td className="px-5 py-3 capitalize">{payment.method.replaceAll("_", " ")}</td><td className="px-5 py-3">{new Date(payment.paid_at).toLocaleString()}</td><td className="px-5 py-3"><Button size="sm" variant="outline" onClick={() => downloadPaymentReceipt({ schoolName, primaryColor, receiptNumber: payment.receipt_number ?? payment.id, studentName: `${payment.first_name} ${payment.last_name}`, admissionNumber: payment.admission_number, className: payment.class_name ?? "—", feeDescription: payment.fee_description ?? "School fee", amount: Number(payment.amount), currency: payment.currency, method: payment.method, paidAt: payment.paid_at, status: payment.status, feeCategory: "school_fee" })}><Download className="mr-2 size-4" />Download receipt</Button></td></tr>)}</tbody></table></div>}
     </section>
   </div></SchoolShell>;

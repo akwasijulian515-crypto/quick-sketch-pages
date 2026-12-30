@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { getNeonAccessToken } from "../auth/client";
 import { Button } from "@/components/ui/button";
 import { SchoolShell } from "@/components/school-shell";
+import { HelpHint } from "@/components/help-hint";
 import { useTenantBranding } from "@/components/tenant-branding-provider";
 import { downloadFinancialRecordsPdf } from "@/lib/student-record-pdf";
 
@@ -238,7 +239,7 @@ function StudentFinancesPage() {
     <div>
       <div className="mb-3 grid size-10 place-items-center rounded-md bg-secondary text-secondary-foreground ring-1 ring-border"><FileText className="size-5" /></div>
       <h1 className="font-display text-3xl font-bold">Student financial records</h1>
-      <p className="mt-2 max-w-2xl text-sm text-muted-foreground">Review daily payments, term-based school fees, and examination/other fees for one term or across all time. School-fee arrears are shown separately and are carried forward only for tuition and PTA fees.</p>
+      <p className="mt-2 text-sm text-muted-foreground">Review a student’s fees and payments.</p>
     </div>
 
     {error && <p role="alert" className="mt-4 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">{error}</p>}
@@ -345,7 +346,7 @@ function StudentFinancesPage() {
 
     {includeSchool && selectedStudentId && <section className="glass-panel mt-4 rounded-lg p-4 sm:p-5">
       <h2 className="font-display text-lg font-bold">School-fee balances</h2>
-      <p className="mt-1 text-xs text-muted-foreground">Unpaid tuition and PTA from an ended term appears here as arrears in the following term. Daily payments are excluded.</p>
+      <p className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">Arrears are shown separately.<HelpHint>Unpaid tuition and PTA from an ended term carry forward. Daily fees are excluded.</HelpHint></p>
       {!report || reportLoading ? <p className="py-5 text-center text-sm text-muted-foreground">Loading school-fee balances...</p>
         : report.fee_balances.length === 0 ? <p className="py-5 text-center text-sm text-muted-foreground">No term-based school-fee balances match this student and term.</p>
           : <div className="mt-3 grid gap-3 sm:grid-cols-2">

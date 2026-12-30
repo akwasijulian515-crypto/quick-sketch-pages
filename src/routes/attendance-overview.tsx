@@ -324,9 +324,7 @@ function AttendanceOverview() {
             <ClipboardCheck className="size-5" />
           </div>
           <h1 className="font-display text-3xl font-bold">Attendance overview</h1>
-          <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-            Monitor attendance across the school. Only teachers can make or edit register entries.
-          </p>
+          <p className="mt-2 text-sm text-muted-foreground">Review attendance across classes.</p>
         </div>
         {classes.some((item) => item.is_holiday) && <p role="status" className="mt-4 rounded-md border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm text-amber-900">{date} is a school holiday{classes.find((item) => item.is_holiday)?.holiday_name ? `: ${classes.find((item) => item.is_holiday)?.holiday_name}` : ""}. Attendance totals for this date are excluded.</p>}
         <section className="mt-7 grid gap-3 sm:grid-cols-3">
@@ -415,7 +413,7 @@ function AttendanceOverview() {
           </div>
           {!loading && !error && classes.length === 0 && (
             <p className="border-t border-border px-5 py-10 text-center text-sm text-muted-foreground">
-              No classes have been set up for this school yet.
+              No classes yet.
             </p>
           )}
           {loading && (
@@ -428,7 +426,7 @@ function AttendanceOverview() {
             classes.length > 0 &&
             classes.every((item) => Number(item.marked_count) === 0) && (
               <p className="border-t border-border px-5 py-10 text-center text-sm text-muted-foreground">
-                No attendance has been recorded for these classes today.
+                No attendance today.
               </p>
             )}
         </section>

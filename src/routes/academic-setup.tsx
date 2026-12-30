@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { getNeonAccessToken } from "../auth/client";
 import { Button } from "@/components/ui/button";
 import { SchoolShell } from "@/components/school-shell";
+import { HelpHint } from "@/components/help-hint";
 
 export const Route = createFileRoute("/academic-setup")({
   head: () => ({
@@ -238,12 +239,13 @@ function AcademicSetupPage() {
             <CalendarDays className="size-5" />
           </div>
           <h1 className="font-display text-3xl font-bold">Academic setup</h1>
-          <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-            Review every academic year and its terms. The active term selected by the Super Admin
-            is used as the current period for school operations. Term-based unpaid tuition and PTA
-            balances automatically carry into the next term as labeled arrears; daily payments are
-            never carried forward. Closing Term 3 opens the teacher promotion register.
-          </p>
+          <div className="mt-2 flex items-center gap-2 text-sm text-muted-foreground">
+            Manage school years and term dates.
+            <HelpHint>
+              The active term is set by the Super Admin. Unpaid tuition and PTA carry forward as
+              arrears; daily fees do not. Closing Term 3 opens promotion decisions.
+            </HelpHint>
+          </div>
         </div>
         {error && (
           <p
@@ -271,7 +273,7 @@ function AcademicSetupPage() {
             <p className="py-6 text-sm text-muted-foreground">Loading academic periods...</p>
           ) : years.length === 0 ? (
             <p className="py-6 text-sm text-muted-foreground">
-              No academic years yet. Add a year to get started.
+              No academic years yet.
             </p>
           ) : (
             <div className="mt-3 space-y-4">
@@ -316,7 +318,7 @@ function AcademicSetupPage() {
                                       ? "Arrears will carry after pending payments are resolved and next-term fees are set up"
                                       : "Unpaid term-based fees carry forward after the end date"}
                                 </span>
-                                : <span className="mt-1 block text-xs text-amber-700">This term is active, but date-based school operations will remain unavailable until your School Admin configures its dates.</span>}
+                                : <span className="mt-1 block text-xs text-amber-700">Set dates to enable date-based operations.</span>}
                               </div>
                               <div className="flex flex-wrap gap-2">
                                 {!termLocked && (

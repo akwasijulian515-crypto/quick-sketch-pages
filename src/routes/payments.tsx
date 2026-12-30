@@ -600,7 +600,7 @@ function PaymentsPage() {
                           ) : !selectedSchoolFeeId ? (
                             <p className="px-4 py-8 text-center text-sm text-muted-foreground">Choose a fee to load its learners.</p>
                           ) : feeBalances.length === 0 ? (
-                            <p className="px-4 py-8 text-center text-sm text-muted-foreground">No active learners are enrolled in the selected fee’s class.</p>
+                            <p className="px-4 py-8 text-center text-sm text-muted-foreground">No enrolled learners.</p>
                           ) : visibleLearners.length === 0 ? (
                             <p className="px-4 py-8 text-center text-sm text-muted-foreground">No learners match “{learnerSearch}”.</p>
                           ) : (
@@ -864,7 +864,7 @@ function PaymentsPage() {
               <div className="grid gap-4 border-b border-border px-4 py-5 sm:px-5 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,22rem)] lg:items-center">
                 <div>
                   <h2 className="font-display text-xl font-bold">Receipts & payment records</h2>
-                  <p className="mt-1 text-sm text-muted-foreground">Find any recorded payment and download an eligible receipt again.</p>
+                  <p className="mt-1 text-sm text-muted-foreground">Search and reprint receipts.</p>
                 </div>
                 <label className="relative block">
                   <span className="sr-only">Search receipts</span>
@@ -883,7 +883,7 @@ function PaymentsPage() {
               {loading ? (
                 <p className="py-10 text-center text-sm text-muted-foreground">Loading payments...</p>
               ) : payments.length === 0 ? (
-                <p className="px-5 py-12 text-center text-sm text-muted-foreground">No payments have been recorded for this school yet.</p>
+                <p className="px-5 py-12 text-center text-sm text-muted-foreground">No payments yet.</p>
               ) : visiblePayments.length === 0 ? (
                 <p className="px-5 py-12 text-center text-sm text-muted-foreground">No payment records match “{receiptSearch}”.</p>
               ) : (

@@ -100,11 +100,11 @@ function Dashboard() {
 
         <section className="glass-panel mt-4 overflow-hidden rounded-lg">
           <div className="flex items-center justify-between border-b border-border px-5 py-4">
-            <div><h2 className="font-display text-lg font-bold">Recent payments</h2><p className="mt-1 text-xs text-muted-foreground">Latest saved tenant payment records.</p></div>
+            <div><h2 className="font-display text-lg font-bold">Recent payments</h2></div>
             <Button asChild size="sm" variant="outline"><Link to="/payments">Open finance <ArrowRight /></Link></Button>
           </div>
           {loading ? <p className="py-8 text-center text-sm text-muted-foreground">Loading recent payments...</p> : !data?.recent_payments.length ? (
-            <p className="px-5 py-8 text-center text-sm text-muted-foreground">No payment activity has been recorded yet.</p>
+            <p className="px-5 py-8 text-center text-sm text-muted-foreground">No recent payments.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[600px] text-left text-sm">
